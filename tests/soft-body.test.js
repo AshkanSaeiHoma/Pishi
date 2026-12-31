@@ -161,3 +161,42 @@ test('food bowl falls with gravity, bounces, settles, and sloshes kibble', () =>
   assert.equal(engine.foodBowl.falling, false);
   assert.equal(engine.foodBowl.y, 1032);
 });
+
+test('secondary tail wave lags smoothly with tip spring & acceleration whip', () => {
+  const { engine } = makeEngine();
+  const sb = engine.softBody;
+  engine.state = 'pounce';
+  for (let i = 0; i < 40; i++) {
+    engine.update(0.016);
+  }
+  assert.ok(Math.abs(sb.tailAngle) > 0.02 || Math.abs(sb.tailTipLag) > 0.02, 'Expected lively tail motion');
+  assert.ok(Number.isFinite(sb.tailAngle) && Number.isFinite(sb.tailTipLag));
+});
+
+test('independent ear flick spring fires and damps cleanly back to rest', () => {
+  const { engine } = makeEngine();
+  const sb = engine.softBody;
+  engine.mods.softBody.triggerEarFlick(sb, -1, 1.0);
+  engine.mods.softBody.stepSoftBody(engine, 0.03);
+  assert.ok(sb.earL > 0.05, `Expected left ear flick deflection, got ${sb.earL}`);
+  for (let i = 0; i < 80; i++) {
+    engine.mods.softBody.stepSoftBody(engine, 0.016);
+  }
+  assert.ok(Math.abs(sb.earL) < 0.05, `Expected ear spring to damp back, got ${sb.earL}`);
+});
+
+test('plush cursor fur ripples merge nearby strokes, cap count, and decay smoothly', () => {
+  const { engine } = makeEngine();
+  const sb = engine.softBody;
+  engine.mods.softBody.addFurRipple(sb, 0.50, 0.40, 8, -4, 0.9);
+  engine.mods.softBody.addFurRipple(sb, 0.52, 0.41, 10, -2, 0.7);
+  assert.equal(sb.ripples.length, 1, 'Expected nearby stroke ripples to merge into one wave');
+  for (let k = 0; k < 6; k++) {
+    engine.mods.softBody.addFurRipple(sb, 0.1 + k * 0.15, 0.5, 4, 2, 0.6);
+  }
+  assert.ok(sb.ripples.length <= 4, 'Expected ripple buffer capped at 4');
+  for (let i = 0; i < 90; i++) {
+    engine.mods.softBody.stepSoftBody(engine, 0.016);
+  }
+  assert.equal(sb.ripples.length, 0, 'Expected ripples to decay cleanly to zero');
+});

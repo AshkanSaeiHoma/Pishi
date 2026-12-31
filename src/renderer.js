@@ -7,6 +7,11 @@
 (async function boot() {
   const canvas = document.getElementById('stage');
   const ctx = canvas.getContext('2d', { alpha: true });
+  const glCanvas = document.getElementById('gl-stage');
+  const webglMesh = (glCanvas && window.CatEngineModules && window.CatEngineModules.webglMesh)
+    ? window.CatEngineModules.webglMesh.createMeshRenderer(glCanvas)
+    : null;
+  let lastSimDt = 0.016;
 
   const HIT_MASK_STEP = 4;
   const REST_FRAME_MS = 45; // ~22 FPS (stays < 50ms simulation clamp for silky breathing)
@@ -30,6 +35,7 @@
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
+    if (webglMesh) webglMesh.resize(viewW, viewH, dpr);
     forceFullClear = true;
     prevDirtyRect = null;
     needsRedraw = true;
@@ -78,6 +84,7 @@
       const img = new Image();
       img.onload = () => {
         images[key] = img;
+        if (webglMesh) webglMesh.uploadTexture(key, img);
         try {
           hitMasks[key] = buildHitMask(img);
         } catch (err) {
@@ -282,6 +289,39 @@
       ? 'grab'
       : (overCat ? (engine.state === 'swat' ? 'not-allowed' : 'grab') : 'default');
     engine.onPointerHoverMotion(cursor.x, cursor.y, overCat, dt);
+
+    // Feed live 2.5D head look-at + squishy plush fur/skin petting ripples!
+    const sb = engine.softBody;
+    const sbMod = engine.mods && engine.mods.softBody;
+    if (sb && sbMod) {
+      const sc = engine.config.scale;
+      const headScreenX = engine.x + (engine.visualFacing >= 0 ? 35 : -35) * sc;
+      const headScreenY = engine.y - 118 * sc;
+      const dxH = cursor.x - headScreenX;
+      const dyH = cursor.y - headScreenY;
+      const dH = Math.hypot(dxH, dyH);
+      const lookWeight = cursor.x > -9000 && dH < 520 ? (1.0 - dH / 520) : 0;
+      const localFlip = engine.visualFacing >= 0 ? 1 : -1;
+      sb.targetHeadYaw = Math.max(-1, Math.min(1, (dxH / 180) * localFlip)) * lookWeight * 0.85;
+      sb.targetHeadPitch = Math.max(-1, Math.min(1, dyH / 180)) * lookWeight * 0.75;
+
+      // Squishy plush fur push wave directly under cursor during hover/petting!
+      if (overCat && lastDrawBox && lastDrawBox.w > 0 && lastDrawBox.h > 0) {
+        const cSpeed = Math.hypot(cursorVelX, cursorVelY);
+        if (cSpeed > 24) {
+          const rawU = (cursor.x - lastDrawBox.x) / lastDrawBox.w;
+          const u = (lastDrawBox.drawInfo && lastDrawBox.drawInfo.facing < 0) ? (1 - rawU) : rawU;
+          const v = (cursor.y - lastDrawBox.y) / lastDrawBox.h;
+          const pushX = Math.max(-14, Math.min(14, (cursorVelX / Math.max(80, cSpeed)) * 9.5 * localFlip));
+          const pushY = Math.max(-10, Math.min(10, (cursorVelY / Math.max(80, cSpeed)) * 7.5));
+          sbMod.addFurRipple(sb, u, v, pushX, pushY, Math.min(1, cSpeed / 360));
+          if (cSpeed > 320 && Math.abs(sb.earL) < 0.08 && Math.abs(sb.earR) < 0.08) {
+            sbMod.triggerEarFlick(sb, rawU < 0.5 ? -1 : 1, 0.65);
+          }
+          needsRedraw = true;
+        }
+      }
+    }
   }
 
   window.desktopCat.onCursorMove((pt) => {
@@ -533,6 +573,35 @@
       ? (anchorY - 0.22 * drawH)
       : -drawH * engine.petLiftBias * 0.25;
 
+    // Prefer hardware-accelerated seamless WebGL2 2.5D deformable mesh (zero strip seams + live tail/ears/crossfade!)
+    if (webglMesh) {
+      const drawn = webglMesh.drawCat({
+        key: info.key,
+        meta,
+        frame,
+        facing,
+        posX,
+        posY,
+        anchorX,
+        anchorY,
+        extraLiftY,
+        drawW,
+        drawH,
+        rotAngle,
+        turnScaleX,
+        squashX: (mesh.active ? 1.0 : sxSquash) * hissPuff,
+        squashY: (mesh.active ? 1.0 : sySquash) * hissPuff,
+        breathAmt,
+        engine,
+        simDt: lastSimDt,
+        wiggleX: (info.key === 'pounce' && frame === 1) ? engine.wiggleX : 0,
+      });
+      if (drawn) {
+        const left = flipSign > 0 ? posX - anchorX : posX - (drawW - anchorX);
+        return { x: left, y: posY - anchorY + extraLiftY, w: drawW, h: drawH, drawInfo: info };
+      }
+    }
+
     ctx.save();
     ctx.globalAlpha = 1.0;
     ctx.translate(posX, posY);
@@ -561,6 +630,10 @@
       * (info.key === 'pounce' && info.frame === 3 ? 0.38 : 1.0);
     const rx = sw * sc * 0.56 * (0.78 + 0.22 * airFactor);
     const ry = Math.max(5, 8.8 * sc * airFactor);
+    if (webglMesh) {
+      webglMesh.drawShadow(engine.x + engine.lungeX * 0.4, surfTop - 2, rx, ry, 0.36 * airFactor);
+      return;
+    }
     ctx.save();
     ctx.translate(engine.x + engine.lungeX * 0.4, surfTop - 2);
     ctx.scale(rx, ry);
@@ -1112,11 +1185,17 @@
   function isLowMotionRest() {
     const restingState = ['sleep', 'sleep_curled', 'loaf', 'belly', 'sit', 'idle'].includes(engine.state);
     const sb = engine.softBody;
+    const rippleActive = sb && Array.isArray(sb.ripples) && sb.ripples.length > 0;
+    const crossfading = webglMesh && webglMesh.isAnimatingCrossfade();
     const softSettled = !sb || (
       Math.abs(sb.lagX) <= 0.4 &&
       Math.abs(sb.stretch) <= 0.002 &&
       Math.abs(sb.upperAngle) <= 0.004 &&
       Math.abs(sb.lowerAngle) <= 0.004 &&
+      Math.abs(sb.earL || 0) <= 0.01 &&
+      Math.abs(sb.earR || 0) <= 0.01 &&
+      !rippleActive &&
+      !crossfading &&
       sb.purrAmp <= 0.02
     );
     const bowlSettled = !engine.foodBowl || (
@@ -1172,9 +1251,11 @@
     }
 
     const simDt = lastRenderAt > 0 ? Math.min(0.05, Math.max(0.001, (now - lastRenderAt) / 1000)) : dt;
+    lastSimDt = simDt;
     lastRenderAt = now;
     needsRedraw = false;
     engine.update(simDt);
+    if (webglMesh) webglMesh.clear();
 
     if (forceFullClear) {
       ctx.clearRect(0, 0, viewW, viewH);

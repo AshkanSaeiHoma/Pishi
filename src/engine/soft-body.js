@@ -76,7 +76,104 @@
       purrAmp: 0,
       // Continuous soft squirm timer while held or ledge-grabbing
       squirmPhase: 0,
+      // Independent 2.5D secondary biomechanics: Verlet/spring tail, ear twitches, head look-at, plush fur ripples!
+      tailPhase: 0,
+      tailAngle: 0,
+      tailVel: 0,
+      tailTipLag: 0,
+      tailTipVel: 0,
+      earL: 0,
+      earLVel: 0,
+      earR: 0,
+      earRVel: 0,
+      earTwitchTimer: 2.2,
+      headYaw: 0,
+      headYawVel: 0,
+      headPitch: 0,
+      headPitchVel: 0,
+      targetHeadYaw: 0,
+      targetHeadPitch: 0,
+      ripples: [],
     };
+  }
+
+  function addFurRipple(sb, u, v, dx, dy, amp = 0.6) {
+    if (!sb) return;
+    if (!Array.isArray(sb.ripples)) sb.ripples = [];
+    const cu = clamp(Number.isFinite(u) ? u : 0.5, 0.02, 0.98);
+    const cv = clamp(Number.isFinite(v) ? v : 0.5, 0.02, 0.98);
+    const cdx = clamp(Number.isFinite(dx) ? dx : 0, -28, 28);
+    const cdy = clamp(Number.isFinite(dy) ? dy : 0, -28, 28);
+    const ca = clamp(amp, 0.05, 1.0);
+    // Merge nearby active stroke ripple so petting feels like one silky traveling fur wave!
+    for (let i = 0; i < sb.ripples.length; i++) {
+      const rp = sb.ripples[i];
+      if (Math.hypot(rp.u - cu, rp.v - cv) < 0.11) {
+        rp.u = rp.u * 0.4 + cu * 0.6;
+        rp.v = rp.v * 0.4 + cv * 0.6;
+        rp.dx = rp.dx * 0.35 + cdx * 0.65;
+        rp.dy = rp.dy * 0.35 + cdy * 0.65;
+        rp.amp = Math.max(rp.amp, ca);
+        return;
+      }
+    }
+    if (sb.ripples.length >= 4) sb.ripples.shift();
+    sb.ripples.push({ u: cu, v: cv, dx: cdx, dy: cdy, amp: ca, vel: 0 });
+  }
+
+  function triggerEarFlick(sb, which = 0, strength = 0.9) {
+    if (!sb) return;
+    const s = clamp(strength, 0.2, 1.4);
+    if (which <= 0) sb.earLVel = clamp(sb.earLVel + 9.5 * s, -14, 14);
+    if (which >= 0) sb.earRVel = clamp(sb.earRVel + 10.2 * s, -14, 14);
+  }
+
+  function stepSecondaryMotion(sb, engine, safeDt) {
+    const isSleep = engine.state === 'sleep' || engine.state === 'sleep_curled';
+    const isAlert = engine.laserMode || engine.state === 'pounce' || engine.state === 'run' || engine.state === 'swat';
+    const isPlay = isAlert || Boolean(engine.yarnBall);
+    const freq = isSleep ? 0.85 : (isAlert ? 5.2 : (engine.state === 'walk' ? 3.1 : 1.75));
+    const amp = isSleep ? 0.08 : (engine.state === 'pounce' ? 0.58 : (isAlert ? 0.42 : (engine.state === 'pet' ? 0.46 : 0.26)));
+
+    sb.tailPhase = (sb.tailPhase + safeDt * freq) % (Math.PI * 2);
+    const accWhip = clamp(-((engine.vx || 0) - sb.prevVx) * 0.004, -0.35, 0.35);
+    const tailTarget = Math.sin(sb.tailPhase) * amp + accWhip;
+    sb.tailVel += (34.0 * (tailTarget - sb.tailAngle) - 6.0 * sb.tailVel) * safeDt;
+    sb.tailAngle = clamp(sb.tailAngle + sb.tailVel * safeDt, -0.85, 0.85);
+    // Double-stage tip lag for true silky feline whip!
+    sb.tailTipVel += (22.0 * (sb.tailAngle * 1.18 - sb.tailTipLag) - 4.4 * sb.tailTipVel) * safeDt;
+    sb.tailTipLag = clamp(sb.tailTipLag + sb.tailTipVel * safeDt, -1.05, 1.05);
+
+    // Independent Poisson ear flicks (even when sitting calmly!)
+    sb.earTwitchTimer -= safeDt;
+    if (sb.earTwitchTimer <= 0) {
+      const choice = Math.random();
+      triggerEarFlick(sb, choice < 0.42 ? -1 : (choice < 0.84 ? 1 : 0), isSleep ? 0.35 : (isPlay ? 1.1 : 0.72));
+      sb.earTwitchTimer = isSleep ? (6.0 + Math.random() * 6.0) : (isPlay ? (1.4 + Math.random() * 2.2) : (2.8 + Math.random() * 4.5));
+    }
+    sb.earLVel += (-185.0 * sb.earL - 14.0 * sb.earLVel) * safeDt;
+    sb.earL = clamp(sb.earL + sb.earLVel * safeDt, -0.85, 0.85);
+    sb.earRVel += (-195.0 * sb.earR - 14.5 * sb.earRVel) * safeDt;
+    sb.earR = clamp(sb.earR + sb.earRVel * safeDt, -0.85, 0.85);
+
+    // Smooth 2.5D head look-at spring toward cursor (suppressed while asleep)
+    const ty = isSleep ? 0 : clamp(sb.targetHeadYaw || 0, -1, 1);
+    const tp = isSleep ? 0 : clamp(sb.targetHeadPitch || 0, -1, 1);
+    sb.headYawVel += (52.0 * (ty - sb.headYaw) - 10.5 * sb.headYawVel) * safeDt;
+    sb.headYaw = clamp(sb.headYaw + sb.headYawVel * safeDt, -1.0, 1.0);
+    sb.headPitchVel += (48.0 * (tp - sb.headPitch) - 10.0 * sb.headPitchVel) * safeDt;
+    sb.headPitch = clamp(sb.headPitch + sb.headPitchVel * safeDt, -1.0, 1.0);
+
+    // Decay plush petting/poke ripples with soft fleshy rebound
+    if (Array.isArray(sb.ripples) && sb.ripples.length > 0) {
+      for (let i = sb.ripples.length - 1; i >= 0; i--) {
+        const rp = sb.ripples[i];
+        rp.amp *= Math.exp(-5.4 * safeDt);
+        rp.dx *= Math.exp(-4.2 * safeDt);
+        rp.dy *= Math.exp(-4.2 * safeDt);
+        if (rp.amp < 0.012) sb.ripples.splice(i, 1);
+      }
+    }
   }
 
   function clamp(v, lo, hi) {
@@ -105,6 +202,9 @@
     const sc = engine.config ? engine.config.scale : 1.0;
     const key = engine.getVisualKey ? engine.getVisualKey(engine.state) : engine.state;
     const prof = getPostureProfile(key);
+
+    // Update live secondary VFX motion (independent tail whip, ear flicks, head look-at, fur ripples!)
+    stepSecondaryMotion(sb, engine, safeDt);
 
     // Purr micro-tremor envelope
     const isPurring = engine.state === 'pet' || (engine.state === 'belly' && engine.frameIndex === 3);
@@ -398,5 +498,7 @@
     setGrabAnchor,
     stepSoftBody,
     computeStripTransforms,
+    addFurRipple,
+    triggerEarFlick,
   };
 });
