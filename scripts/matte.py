@@ -148,10 +148,9 @@ def solidify_interior_alpha(alpha: np.ndarray) -> np.ndarray:
     return out
 
 
-def remove_tiny_components(alpha: np.ndarray, min_area: int = 35, keep_near_px: int = 28) -> np.ndarray:
-    """Remove tiny isolated noise blobs far from the main body while preserving thin whiskers near face."""
-    h, w = alpha.shape
-    mask = alpha > 24
+def _find_connected_components(mask: np.ndarray):
+    """Find 8-connected components in a boolean mask, sorted descending by pixel area."""
+    h, w = mask.shape
     visited = np.zeros((h, w), dtype=np.bool_)
     comps = []
 
@@ -179,13 +178,17 @@ def remove_tiny_components(alpha: np.ndarray, min_area: int = 35, keep_near_px: 
                             q.append((ny, nx))
         comps.append((len(pixels), minx, miny, maxx, maxy, pixels))
 
+    comps.sort(key=lambda c: c[0], reverse=True)
+    return comps
+
+
+def remove_tiny_components(alpha: np.ndarray, min_area: int = 35, keep_near_px: int = 28) -> np.ndarray:
+    """Remove tiny isolated noise blobs far from the main body while preserving thin whiskers near face."""
+    comps = _find_connected_components(alpha > 24)
     if not comps:
         return alpha
 
-    comps.sort(key=lambda c: c[0], reverse=True)
-    main_area = comps[0][0]
-    _, mx0, my0, mx1, my1, _ = comps[0]
-
+    main_area, mx0, my0, mx1, my1, _ = comps[0]
     out = alpha.copy()
     for area, x0, y0, x1, y1, pixels in comps[1:]:
         if area >= max(min_area, int(main_area * 0.002)):
@@ -251,37 +254,10 @@ def split_grid_cells(rgba: Image.Image, cols: int, rows: int) -> list[Image.Imag
 def keep_largest_component(alpha: np.ndarray, keep_near_px: int = 26) -> np.ndarray:
     """Keep the main cat silhouette + close whisker segments, discarding neighbor edge leaks."""
     h, w = alpha.shape
-    mask = alpha > 24
-    visited = np.zeros((h, w), dtype=np.bool_)
-    comps = []
-
-    ys, xs = np.nonzero(mask)
-    for y0, x0 in zip(ys.tolist(), xs.tolist()):
-        if visited[y0, x0]:
-            continue
-        q = deque([(y0, x0)])
-        visited[y0, x0] = True
-        pixels = []
-        minx = maxx = x0
-        miny = maxy = y0
-        while q:
-            cy, cx = q.popleft()
-            pixels.append((cy, cx))
-            if cx < minx: minx = cx
-            if cx > maxx: maxx = cx
-            if cy < miny: miny = cy
-            if cy > maxy: maxy = cy
-            for ny in (cy - 1, cy, cy + 1):
-                if 0 <= ny < h:
-                    for nx in (cx - 1, cx, cx + 1):
-                        if 0 <= nx < w and mask[ny, nx] and not visited[ny, nx]:
-                            visited[ny, nx] = True
-                            q.append((ny, nx))
-        comps.append((len(pixels), minx, miny, maxx, maxy, pixels))
-
+    comps = _find_connected_components(alpha > 24)
     if not comps:
         return alpha
-    comps.sort(key=lambda c: c[0], reverse=True)
+
     main_area, mx0, my0, mx1, my1, _ = comps[0]
     out = alpha.copy()
     for area, x0, y0, x1, y1, pixels in comps[1:]:

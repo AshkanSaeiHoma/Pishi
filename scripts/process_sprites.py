@@ -108,15 +108,15 @@ def save_strip_and_meta(
         dy = int(round(anchor_y - crop.height - y_lift))
         strip.alpha_composite(crop, (dx, dy))
 
-    out_path = os.path.join(OUT, f"{name}.png")
-    strip.save(out_path, optimize=True)
+    out_path = os.path.join(OUT, f"{name}.webp")
+    strip.save(out_path, "WEBP", lossless=True, method=6)
 
     # Logical scale derived from median cat pixel height so all states match real-world cat size!
     px_per_logical_h = med_h * work_scale
     logical_scale = logical_height / px_per_logical_h
 
     meta = {
-        "file": f"../assets/sprites/{name}.png",
+        "file": f"../assets/sprites/{name}.webp",
         "frameCount": len(processed_crops),
         "cellWidth": cell_w,
         "cellHeight": cell_h,
@@ -207,7 +207,7 @@ def _find_two_eye_blobs(mask: np.ndarray):
     return result
 
 
-def make_sleeping_loaf(loaf_rgba: Image.Image, closed_rgba: Image.Image) -> Image.Image:
+def make_sleeping_loaf(loaf_rgba: Image.Image, closed_rgba: Image.Image, sit_open_rgba: Image.Image | None = None) -> Image.Image:
     """
     Create a photorealistic sleeping loaf pose by cleanly grafting the closed peaceful eyelids
     from sit_eyes_closed onto cat_loaf (generous crop, exact blob detection, seamless feather + color match).
@@ -228,7 +228,9 @@ def make_sleeping_loaf(loaf_rgba: Image.Image, closed_rgba: Image.Image) -> Imag
     loaf_eye_dist = np.hypot(r_cx - l_cx, r_cy - l_cy)
     print(f"  [INFO] Loaf eyes: L=({l_cx:.1f},{l_cy:.1f}) {l_w:.0f}x{l_h:.0f}, R=({r_cx:.1f},{r_cy:.1f}) {r_w:.0f}x{r_h:.0f}, dist={loaf_eye_dist:.1f}")
 
-    sit_open = np.array(chroma_key_rgba(Image.open(os.path.join(RAW, "cat_master_sit.jpg")))).astype(np.float32)
+    if sit_open_rgba is None:
+        sit_open_rgba = chroma_key_rgba(Image.open(os.path.join(RAW, "cat_master_sit.jpg")), clean_specks=35)
+    sit_open = np.array(sit_open_rgba).astype(np.float32)
     sh, sw, _ = sit_open.shape
     s_head = sit_open[: int(sh * 0.48), : int(sw * 0.65)]
     sa_h = s_head[:, :, 3] > 200
@@ -330,7 +332,6 @@ def create_tray_icon(sit_rgba: Image.Image):
     sq = Image.new("RGBA", (side, side), (0, 0, 0, 0))
     sq.alpha_composite(head, ((side - head.width) // 2, (side - head.height) // 2))
     sq.resize((128, 128), Image.Resampling.LANCZOS).save(os.path.join(ROOT, "assets", "tray-icon.png"))
-    sq.resize((64, 64), Image.Resampling.LANCZOS).save(os.path.join(ROOT, "assets", "tray-icon-64.png"))
     print("  [OK] tray-icon.png created")
 
 
@@ -353,18 +354,18 @@ def main():
     manifest["animations"]["idle"] = meta
     save_qa_sheet("idle", strip, cw, ch, 1, ay)
 
-    # --- 2. WALK CYCLE (4x2 = 8 frames, facing RIGHT) ---
-    print("\n[2] walk (4x2 = 8 frames)")
+    # --- 2. WALK CYCLE (4x2 sheet -> drop unused frame 4 => smooth 7 frames, facing RIGHT) ---
+    print("\n[2] walk (7 frames, dropped unused frame 4)")
     walk_sheet = chroma_key_rgba(Image.open(os.path.join(RAW, "sheet_walk.jpg")), clean_specks=25)
-    walk_frames = split_grid_cells(walk_sheet, cols=4, rows=2)
-    # Natural 4-beat order verified visually (row1 L->R then row2 L->R)
+    walk_raw_frames = split_grid_cells(walk_sheet, cols=4, rows=2)
+    walk_frames = [walk_raw_frames[i] for i in (0, 1, 2, 3, 5, 6, 7)]
     meta, strip, cw, ch, ax, ay = save_strip_and_meta(
         "walk", walk_frames, logical_height=176.0, fps=7.8, loop=True,
         shadow_width_frac=0.70, max_frame_height=340, align_mode="centroid",
         scale_to_median_height=False, ref_height_idx=0,
     )
     manifest["animations"]["walk"] = meta
-    save_qa_sheet("walk", strip, cw, ch, 8, ay)
+    save_qa_sheet("walk", strip, cw, ch, len(walk_frames), ay)
 
     # --- 3. RUN / BOUND CYCLE (3x2 = 6 frames, facing RIGHT) ---
     print("\n[3] run (3x2 = 6 frames)")
@@ -428,7 +429,7 @@ def main():
     # --- 7. LOAF / REST + SLEEPING LOAF (closed eyes composite!) ---
     print("\n[7] loaf & sleep (composite closed eyes)")
     loaf_rgba = chroma_key_rgba(Image.open(os.path.join(RAW, "cat_loaf.jpg")), clean_specks=35)
-    sleep_rgba = make_sleeping_loaf(loaf_rgba, sit_closed)
+    sleep_rgba = make_sleeping_loaf(loaf_rgba, sit_closed, sit_open)
     # Save strip [0=loaf eyes sleepy half-open, 1=sleep eyes peacefully closed]
     meta, strip, cw, ch, ax, ay = save_strip_and_meta(
         "loaf", [loaf_rgba, sleep_rgba], logical_height=154.0, fps=1, loop=False,

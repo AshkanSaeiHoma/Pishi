@@ -3,6 +3,9 @@ node_modules/
 
 # Build output
 dist/
+src-tauri/target/
+src-tauri/web/
+src-tauri/gen/
 
 # Generated QA previews and logs
 assets/qa/

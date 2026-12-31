@@ -2,9 +2,16 @@
 <html lang="fa" dir="rtl">
 <head>
   <meta charset="UTF-8" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: file:; media-src 'self' data: file:; style-src 'self' 'unsafe-inline'; script-src 'self';" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: file:; media-src 'self' data: file:; font-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self';" />
   <title>British Shorthair Desktop Cat</title>
   <style>
+    @font-face {
+      font-family: "Vazirmatn";
+      src: url("../assets/fonts/Vazirmatn.woff2") format("woff2");
+      font-weight: 100 900;
+      font-style: normal;
+      font-display: swap;
+    }
     html, body {
       margin: 0;
       padding: 0;
@@ -28,8 +35,16 @@
 </head>
 <body>
   <canvas id="stage"></canvas>
+  <script src="constants.js"></script>
   <script src="audio.js"></script>
   <script src="dialogues.js"></script>
+  <script src="engine/physics.js"></script>
+  <script src="engine/soft-body.js"></script>
+  <script src="engine/ui-awareness.js"></script>
+  <script src="engine/particles.js"></script>
+  <script src="engine/toys.js"></script>
+  <script src="engine/interactions.js"></script>
+  <script src="engine/brain.js"></script>
   <script src="cat-engine.js"></script>
   <script src="renderer.js"></script>
 </body>

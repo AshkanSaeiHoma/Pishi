@@ -1,21 +1,39 @@
 // Lightweight persistent Windows open-window & AI-editor tracker (zero native C++ modules!).
-// Emits { ledges, aiApp, aiFg } JSON lines every 650ms.
+// Emits { ledges, aiApp, aiFg } JSON lines with PID caching & backoff auto-restart.
 
 const { spawn } = require('child_process');
 
 class WindowTracker {
-  constructor(scriptPath, excludePid, onUpdate) {
+  constructor(scriptPath, excludePid, onUpdate, pollMs = 750) {
     this.scriptPath = scriptPath;
     this.excludePid = excludePid;
     this.onUpdate = onUpdate;
+    this.pollMs = Math.max(250, Math.min(5000, Number(pollMs) || 750));
     this.proc = null;
     this.buffer = '';
+    this.stderrBuf = '';
     this.running = false;
+    this.desired = false;
+    this.restartCount = 0;
+    this.restartTimer = null;
   }
 
   start() {
-    if (this.running || process.platform !== 'win32') return;
+    if (process.platform !== 'win32') return;
+    this.desired = true;
+    if (this.running) return;
+    if (this.restartTimer) {
+      clearTimeout(this.restartTimer);
+      this.restartTimer = null;
+    }
+    this._spawn();
+  }
+
+  _spawn() {
+    if (!this.desired || this.running) return;
     this.running = true;
+    this.buffer = '';
+    this.stderrBuf = '';
 
     this.proc = spawn(
       'powershell.exe',
@@ -30,8 +48,10 @@ class WindowTracker {
         this.scriptPath,
         '-ExcludePid',
         String(this.excludePid),
+        '-PollMs',
+        String(this.pollMs),
       ],
-      { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] }
+      { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }
     );
 
     this.proc.stdout.setEncoding('utf8');
@@ -44,6 +64,7 @@ class WindowTracker {
         if (!trimmed.startsWith('{') && !trimmed.startsWith('[')) continue;
         try {
           const parsed = JSON.parse(trimmed);
+          this.restartCount = 0;
           if (Array.isArray(parsed)) {
             this.onUpdate({ ledges: parsed, aiApp: null, aiFg: false });
           } else {
@@ -57,14 +78,43 @@ class WindowTracker {
       }
     });
 
-    this.proc.on('exit', () => {
+    if (this.proc.stderr) {
+      this.proc.stderr.setEncoding('utf8');
+      this.proc.stderr.on('data', (chunk) => {
+        this.stderrBuf = (this.stderrBuf + chunk).slice(-2048);
+      });
+    }
+
+    this.proc.on('exit', (code) => {
+      this.proc = null;
+      this.running = false;
+      if (this.desired) {
+        const msg = this.stderrBuf.trim();
+        if (msg) console.error('WindowTracker exited unexpectedly:', code, msg);
+        const delayMs = Math.min(15000, 1000 * Math.pow(2, Math.min(this.restartCount, 4)));
+        this.restartCount += 1;
+        this.restartTimer = setTimeout(() => {
+          this.restartTimer = null;
+          this._spawn();
+        }, delayMs);
+      }
+    });
+
+    this.proc.on('error', (err) => {
+      console.error('WindowTracker spawn error:', err);
       this.proc = null;
       this.running = false;
     });
   }
 
   stop() {
+    this.desired = false;
     this.running = false;
+    this.restartCount = 0;
+    if (this.restartTimer) {
+      clearTimeout(this.restartTimer);
+      this.restartTimer = null;
+    }
     if (this.proc) {
       try { this.proc.kill(); } catch (_) {}
       this.proc = null;

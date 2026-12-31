@@ -2,10 +2,15 @@
   "name": "british-shorthair-desktop-cat",
   "version": "2.0.0",
   "author": "Local",
+  "license": "Apache-2.0",
   "description": "Photorealistic British Shorthair desktop pet for Windows",
   "main": "src/main.js",
   "scripts": {
     "start": "electron .",
+    "sync:tauri": "node scripts/sync-tauri-web.js",
+    "build:tauri": "node scripts/sync-tauri-web.js && cargo build --release --manifest-path src-tauri/Cargo.toml",
+    "test": "node --test tests/*.test.js",
+    "check": "node -e \"const fs=require('fs'),path=require('path'),cp=require('child_process');const walk=d=>fs.readdirSync(d,{withFileTypes:true}).flatMap(e=>e.isDirectory()?walk(path.join(d,e.name)):e.name.endsWith('.js')?[path.join(d,e.name)]:[]);for(const f of walk('src')){cp.execFileSync(process.execPath,['--check',f],{stdio:'inherit'});}console.log('Syntax check OK');\"",
     "process-sprites": "python scripts/process_sprites.py",
     "build:exe": "electron-builder --win portable --x64"
   },
@@ -20,9 +25,9 @@
       "src/**/*",
       "assets/sprites/**/*",
       "assets/sounds/*.mp3",
+      "assets/fonts/**/*",
       "assets/tray-icon.png",
       "assets/app-icon.ico",
-      "scripts/get_windows.ps1",
       "package.json"
     ],
     "extraResources": [

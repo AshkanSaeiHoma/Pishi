@@ -1,5 +1,6 @@
 param(
     [int]$ExcludePid = 0,
+    [int]$PollMs = 750,
     [switch]$Once
 )
 
@@ -75,9 +76,41 @@ public static class WinLedge {
     );
 
     private static readonly Regex AiTitleRegex = new Regex(
-        @"\b(antigravity|claude(\s+code)?|codex|cursor|windsurf|visual studio code|chatgpt|copilot|opencode|aider|trae|kiro|zed)\b",
+        @"(\b(antigravity|claude(\s+code)?|codex|cursor|windsurf|visual studio code|copilot|opencode|aider|trae|kiro|zed)\b|^chatgpt(\s|$)|[-\u2013\u2014|\u2022\u00B7]\s*chatgpt\s*$)",
         RegexOptions.IgnoreCase | RegexOptions.Compiled
     );
+
+    private class PidCacheEntry {
+        public string Name;
+        public long TickMs;
+    }
+
+    private const int PidCacheTtlMs = 15000;
+    private const int FullProcScanIntervalMs = 12000;
+    private static readonly Dictionary<uint, PidCacheEntry> PidCache = new Dictionary<uint, PidCacheEntry>();
+    private static long LastFullProcScanTick = 0;
+    private static string CachedBgAiApp = null;
+
+    private static long NowMs() {
+        return DateTime.UtcNow.Ticks / TimeSpan.TicksPerMillisecond;
+    }
+
+    private static string GetProcessNameCached(uint pid) {
+        long now = NowMs();
+        PidCacheEntry entry;
+        if (PidCache.TryGetValue(pid, out entry) && (now - entry.TickMs) < PidCacheTtlMs) {
+            return entry.Name;
+        }
+        string procName = "";
+        try {
+            using (var p = Process.GetProcessById((int)pid)) {
+                procName = p.ProcessName ?? "";
+            }
+        } catch {}
+        if (PidCache.Count > 256) PidCache.Clear();
+        PidCache[pid] = new PidCacheEntry { Name = procName, TickMs = now };
+        return procName;
+    }
 
     private static string MatchAiApp(string procName, string title) {
         if (!string.IsNullOrEmpty(procName) && AiProcRegex.IsMatch(procName)) {
@@ -92,7 +125,25 @@ public static class WinLedge {
 
     private static string JsonStr(string s) {
         if (string.IsNullOrEmpty(s)) return "null";
-        return "\"" + s.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"";
+        var sb = new StringBuilder(s.Length + 2);
+        sb.Append('"');
+        foreach (char ch in s) {
+            switch (ch) {
+                case '\\': sb.Append("\\\\"); break;
+                case '"': sb.Append("\\\""); break;
+                case '\b': sb.Append("\\b"); break;
+                case '\f': sb.Append("\\f"); break;
+                case '\n': sb.Append("\\n"); break;
+                case '\r': sb.Append("\\r"); break;
+                case '\t': sb.Append("\\t"); break;
+                default:
+                    if (ch < 0x20) sb.AppendFormat("\\u{0:x4}", (int)ch);
+                    else sb.Append(ch);
+                    break;
+            }
+        }
+        sb.Append('"');
+        return sb.ToString();
     }
 
     public static string GetWindowsJson(int excludePid) {
@@ -124,13 +175,8 @@ public static class WinLedge {
 
             bool isFg = (hWnd == fg);
 
-            // Detect Antigravity / Claude / Codex / AI coding editors via process name & window title
-            string procName = "";
-            try {
-                using (var p = Process.GetProcessById((int)pid)) {
-                    procName = p.ProcessName ?? "";
-                }
-            } catch {}
+            // Detect Antigravity / Claude / Codex / AI coding editors via cached process name & window title
+            string procName = GetProcessNameCached(pid);
 
             var titleSb = new StringBuilder(256);
             GetWindowText(hWnd, titleSb, titleSb.Capacity);
@@ -162,20 +208,27 @@ public static class WinLedge {
             return true;
         }, IntPtr.Zero);
 
-        // Also check running desktop AI-coding apps directly (covers Antigravity, Claude, Codex,
-        // Cursor, Windsurf, VS Code even when temporarily minimized, hidden, or on another desktop!)
+        // Rate-limited fallback scan of background desktop AI-coding apps (every 12s instead of every tick!)
         if (aiApp == null) {
-            try {
-                foreach (var p in Process.GetProcesses()) {
-                    try {
-                        string pn = p.ProcessName ?? "";
-                        if (AiProcRegex.IsMatch(pn) && !string.IsNullOrEmpty(p.MainWindowTitle)) {
-                            aiApp = pn.ToLowerInvariant();
-                            break;
-                        }
-                    } catch {} finally { p.Dispose(); }
-                }
-            } catch {}
+            long now = NowMs();
+            if (LastFullProcScanTick == 0 || (now - LastFullProcScanTick) >= FullProcScanIntervalMs) {
+                LastFullProcScanTick = now;
+                CachedBgAiApp = null;
+                try {
+                    foreach (var p in Process.GetProcesses()) {
+                        try {
+                            string pn = p.ProcessName ?? "";
+                            if (AiProcRegex.IsMatch(pn) && !string.IsNullOrEmpty(p.MainWindowTitle)) {
+                                CachedBgAiApp = pn.ToLowerInvariant();
+                                break;
+                            }
+                        } catch {} finally { p.Dispose(); }
+                    }
+                } catch {}
+            }
+            aiApp = CachedBgAiApp;
+        } else {
+            CachedBgAiApp = aiApp;
         }
 
         sb.Append("],\"aiApp\":");
@@ -193,8 +246,11 @@ if ($Once) {
     exit 0
 }
 
+$sleepMs = [Math]::Max(250, [Math]::Min(5000, $PollMs))
 while ($true) {
-    [Console]::WriteLine([WinLedge]::GetWindowsJson($ExcludePid))
-    [Console]::Out.Flush()
-    Start-Sleep -Milliseconds 650
+    try {
+        [Console]::WriteLine([WinLedge]::GetWindowsJson($ExcludePid))
+        [Console]::Out.Flush()
+    } catch {}
+    Start-Sleep -Milliseconds $sleepMs
 }

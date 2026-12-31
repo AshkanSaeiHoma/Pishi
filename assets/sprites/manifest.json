@@ -4,7 +4,7 @@
   "baseUnitPx": 180,
   "animations": {
     "idle": {
-      "file": "../assets/sprites/idle.png",
+      "file": "../assets/sprites/idle.webp",
       "frameCount": 1,
       "cellWidth": 675,
       "cellHeight": 440,
@@ -22,8 +22,8 @@
       "workScale": 0.666
     },
     "walk": {
-      "file": "../assets/sprites/walk.png",
-      "frameCount": 8,
+      "file": "../assets/sprites/walk.webp",
+      "frameCount": 7,
       "cellWidth": 324,
       "cellHeight": 210,
       "anchorX": 180,
@@ -40,7 +40,7 @@
       "workScale": 1.0
     },
     "run": {
-      "file": "../assets/sprites/run.png",
+      "file": "../assets/sprites/run.webp",
       "frameCount": 6,
       "cellWidth": 435,
       "cellHeight": 273,
@@ -58,7 +58,7 @@
       "workScale": 1.0
     },
     "sit": {
-      "file": "../assets/sprites/sit.png",
+      "file": "../assets/sprites/sit.webp",
       "frameCount": 5,
       "cellWidth": 374,
       "cellHeight": 481,
@@ -76,7 +76,7 @@
       "workScale": 0.549
     },
     "groom": {
-      "file": "../assets/sprites/groom.png",
+      "file": "../assets/sprites/groom.webp",
       "frameCount": 4,
       "cellWidth": 371,
       "cellHeight": 425,
@@ -94,7 +94,7 @@
       "workScale": 1.0
     },
     "yawn": {
-      "file": "../assets/sprites/yawn.png",
+      "file": "../assets/sprites/yawn.webp",
       "frameCount": 4,
       "cellWidth": 338,
       "cellHeight": 445,
@@ -112,7 +112,7 @@
       "workScale": 0.998
     },
     "loaf": {
-      "file": "../assets/sprites/loaf.png",
+      "file": "../assets/sprites/loaf.webp",
       "frameCount": 2,
       "cellWidth": 620,
       "cellHeight": 440,
@@ -130,7 +130,7 @@
       "workScale": 0.764
     },
     "picked": {
-      "file": "../assets/sprites/picked.png",
+      "file": "../assets/sprites/picked.webp",
       "frameCount": 1,
       "cellWidth": 299,
       "cellHeight": 460,
@@ -148,7 +148,7 @@
       "workScale": 0.519
     },
     "stretch": {
-      "file": "../assets/sprites/stretch.png",
+      "file": "../assets/sprites/stretch.webp",
       "frameCount": 6,
       "cellWidth": 472,
       "cellHeight": 341,
@@ -166,7 +166,7 @@
       "workScale": 1.0
     },
     "sleep_curled": {
-      "file": "../assets/sprites/sleep_curled.png",
+      "file": "../assets/sprites/sleep_curled.webp",
       "frameCount": 1,
       "cellWidth": 773,
       "cellHeight": 440,
@@ -184,7 +184,7 @@
       "workScale": 0.776
     },
     "pet": {
-      "file": "../assets/sprites/pet.png",
+      "file": "../assets/sprites/pet.webp",
       "frameCount": 4,
       "cellWidth": 383,
       "cellHeight": 452,
@@ -202,7 +202,7 @@
       "workScale": 1.0
     },
     "swat": {
-      "file": "../assets/sprites/swat.png",
+      "file": "../assets/sprites/swat.webp",
       "frameCount": 4,
       "cellWidth": 443,
       "cellHeight": 438,
@@ -220,7 +220,7 @@
       "workScale": 1.0
     },
     "sniff": {
-      "file": "../assets/sprites/sniff.png",
+      "file": "../assets/sprites/sniff.webp",
       "frameCount": 4,
       "cellWidth": 529,
       "cellHeight": 299,
@@ -238,7 +238,7 @@
       "workScale": 1.0
     },
     "pounce": {
-      "file": "../assets/sprites/pounce.png",
+      "file": "../assets/sprites/pounce.webp",
       "frameCount": 6,
       "cellWidth": 450,
       "cellHeight": 340,
@@ -256,7 +256,7 @@
       "workScale": 1.0
     },
     "belly": {
-      "file": "../assets/sprites/belly.png",
+      "file": "../assets/sprites/belly.webp",
       "frameCount": 4,
       "cellWidth": 491,
       "cellHeight": 261,

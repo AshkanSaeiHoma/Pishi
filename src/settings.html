@@ -2,9 +2,16 @@
 <html lang="fa" dir="rtl">
 <head>
   <meta charset="UTF-8" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: file:; style-src 'self' 'unsafe-inline'; script-src 'self';" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: file:; font-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self';" />
   <title>تنظیمات گربه بریتیش شورت‌هیر</title>
   <style>
+    @font-face {
+      font-family: "Vazirmatn";
+      src: url("../assets/fonts/Vazirmatn.woff2") format("woff2");
+      font-weight: 100 900;
+      font-style: normal;
+      font-display: swap;
+    }
     :root {
       --bg: #141822;
       --card: rgba(30, 36, 50, 0.85);
@@ -18,12 +25,13 @@
     * { box-sizing: border-box; }
     body {
       margin: 0;
-      padding: 14px 16px;
+      padding: 12px 14px;
       font-family: Vazirmatn, "Segoe UI", Tahoma, sans-serif;
       background: radial-gradient(circle at top right, #232A3C 0%, #11151E 100%);
       color: var(--text);
       font-size: 12.5px;
       user-select: none;
+      overflow-y: auto;
     }
     ::-webkit-scrollbar { width: 6px; }
     ::-webkit-scrollbar-track { background: transparent; }
@@ -86,6 +94,9 @@
     button:hover { background: rgba(232, 184, 114, 0.22); }
     button:active { transform: scale(0.97); }
     button.primary { background: rgba(232, 184, 114, 0.24); border-color: rgba(232, 184, 114, 0.55); }
+    button.active { background: rgba(104, 196, 150, 0.28); border-color: rgba(104, 196, 150, 0.72); color: #E9FFF3; }
+    .sub-actions { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-top: 8px; }
+    .sub-actions button { padding: 6px 5px; font-size: 11px; font-weight: 500; }
     .hint { font-size: 11px; color: var(--muted); text-align: center; margin-top: 6px; }
   </style>
 </head>
@@ -112,11 +123,17 @@
     <div class="card-title">بازی و مراقبت فوری</div>
     <div class="actions">
       <button class="primary" data-cmd="feed">غذا بده</button>
-      <button data-cmd="laser">لیزر قرمز</button>
-      <button data-cmd="yarnBall">توپ کاموایی</button>
+      <button id="btnLaser" data-cmd="laser" aria-pressed="false">لیزر قرمز</button>
+      <button id="btnBall" data-cmd="yarnBall" aria-pressed="false">توپ کاموایی</button>
       <button data-cmd="zoomies">زومیز!</button>
       <button data-cmd="jumpWindow">بپر روی پنجره</button>
       <button data-cmd="vibePlea">تذکر وایب</button>
+    </div>
+    <div class="sub-actions">
+      <button data-cmd="peekClose">شیطنت ×</button>
+      <button id="btnPause" data-cmd="pauseToggle">توقف موقت</button>
+      <button data-cmd="center">مرکز صفحه</button>
+      <button data-cmd="resetDefaults">پیش‌فرض</button>
     </div>
   </section>
 
@@ -146,12 +163,14 @@
     <div class="row"><label for="cAuto">هوش مصنوعی خودکار</label><input id="cAuto" type="checkbox" /></div>
     <div class="row"><label for="cVibe">تذکر وایب کدینگ (Antigravity / Claude / Codex)</label><input id="cVibe" type="checkbox" /></div>
     <div class="row"><label for="cPerch">پریدن و نشستن روی پنجره‌های باز</label><input id="cPerch" type="checkbox" /></div>
+    <div class="row"><label for="cUiAware">شناخت دکمه‌ها و تب‌های ویندوز (UI Automation)</label><input id="cUiAware" type="checkbox" /></div>
     <div class="row"><label for="cFollow">دنبال کردن کنجکاو نشانگر ماوس</label><input id="cFollow" type="checkbox" /></div>
     <div class="row"><label for="cTop">همیشه روی همه پنجره‌ها</label><input id="cTop" type="checkbox" /></div>
     <div class="row"><label for="cLogin">اجرای خودکار همراه با ویندوز</label><input id="cLogin" type="checkbox" /></div>
   </section>
 
-  <div class="hint">برای خاموش کردن لیزر یا حذف توپ، دوباره دکمه را بزنید یا کلید Esc را فشار دهید.</div>
+  <div class="hint" id="shortcutHint">برای خاموش کردن لیزر یا حذف توپ، دوباره دکمه را بزنید یا کلید Ctrl+Alt+X را فشار دهید.</div>
+  <script src="constants.js"></script>
   <script src="settings.js"></script>
 </body>
 </html>

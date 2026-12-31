@@ -4,6 +4,7 @@
 class CatAudio {
   constructor() {
     this.ctx = null;
+    this.masterGain = null;
     this.enabled = true;
     this.volume = 0.85; // 0.0 .. 1.0 master multiplier
     this.buffers = {};
@@ -15,6 +16,7 @@ class CatAudio {
     this.eatSource = null;
     this.eatGain = null;
     this.eatActive = false;
+    this.chatterTimer = null;
     this.lastMeowIdx = -1;
     this.noiseBuffer = null;
 
@@ -39,6 +41,9 @@ class CatAudio {
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
       if (!AudioCtx) return null;
       this.ctx = new AudioCtx();
+      this.masterGain = this.ctx.createGain();
+      this.masterGain.gain.setValueAtTime(this.enabled ? this.volume : 0, this.ctx.currentTime);
+      this.masterGain.connect(this.ctx.destination);
     }
     if (this.ctx.state === 'suspended') {
       this.ctx.resume().catch(() => {});
@@ -80,7 +85,14 @@ class CatAudio {
 
   setEnabled(enabled) {
     this.enabled = Boolean(enabled);
+    if (this.masterGain && this.ctx) {
+      this.masterGain.gain.setTargetAtTime(this.enabled ? this.volume : 0, this.ctx.currentTime, 0.04);
+    }
     if (!this.enabled) {
+      if (this.chatterTimer) {
+        clearTimeout(this.chatterTimer);
+        this.chatterTimer = null;
+      }
       this.stopPurr(0.15);
       this.stopEating(0.15);
     }
@@ -88,11 +100,8 @@ class CatAudio {
 
   setVolume(vol01) {
     this.volume = Math.max(0, Math.min(1, Number(vol01)));
-    if (this.purrGain && this.ctx && this.purrActive) {
-      this.purrGain.gain.setTargetAtTime(Math.max(0.0001, 0.46 * this.volume), this.ctx.currentTime, 0.08);
-    }
-    if (this.eatGain && this.ctx && this.eatActive) {
-      this.eatGain.gain.setTargetAtTime(Math.max(0.0001, 0.50 * this.volume), this.ctx.currentTime, 0.08);
+    if (this.masterGain && this.ctx && this.enabled) {
+      this.masterGain.gain.setTargetAtTime(this.volume, this.ctx.currentTime, 0.05);
     }
   }
 
@@ -100,7 +109,7 @@ class CatAudio {
     if (!this.enabled || this.volume <= 0.01) return null;
     const ctx = this._ensureContext();
     const buf = this.buffers[key];
-    if (!ctx || !buf) {
+    if (!ctx || !this.masterGain || !buf) {
       if (!this.loaded) this._preload();
       return null;
     }
@@ -108,13 +117,18 @@ class CatAudio {
     src.buffer = buf;
     src.playbackRate.value = rate;
     const gain = ctx.createGain();
-    gain.gain.setValueAtTime(volume * this.volume, ctx.currentTime);
+    gain.gain.setValueAtTime(volume, ctx.currentTime);
     src.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(this.masterGain);
+    src.onended = () => {
+      try { src.disconnect(); } catch (_) {}
+      try { gain.disconnect(); } catch (_) {}
+    };
     try {
       if (duration !== undefined) src.start(ctx.currentTime, offset, duration);
       else src.start(ctx.currentTime, offset);
     } catch (_) {
+      try { gain.disconnect(); } catch (_) {}
       return null;
     }
     return { src, gain };
@@ -124,7 +138,7 @@ class CatAudio {
     if (!this.enabled || this.volume <= 0.01 || this.purrActive) return;
     const ctx = this._ensureContext();
     const buf = this.buffers.purr;
-    if (!ctx || !buf) { if (!this.loaded) this._preload(); return; }
+    if (!ctx || !this.masterGain || !buf) { if (!this.loaded) this._preload(); return; }
     this.purrActive = true;
     const now = ctx.currentTime;
     const src = ctx.createBufferSource();
@@ -134,9 +148,9 @@ class CatAudio {
     src.loopEnd = Math.max(2.0, buf.duration - 0.6);
     const gain = ctx.createGain();
     gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.exponentialRampToValueAtTime(Math.max(0.0002, 0.46 * this.volume), now + 0.45);
+    gain.gain.exponentialRampToValueAtTime(0.46, now + 0.45);
     src.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(this.masterGain);
     try { src.start(now, 0.6); } catch (_) { this.purrActive = false; return; }
     this.purrSource = src;
     this.purrGain = gain;
@@ -157,10 +171,11 @@ class CatAudio {
       gain.gain.cancelScheduledValues(now);
       gain.gain.setValueAtTime(Math.max(0.0001, gain.gain.value), now);
       gain.gain.exponentialRampToValueAtTime(0.0001, now + fadeSec);
-      setTimeout(() => {
-        try { src.stop(); } catch (_) {}
+      src.onended = () => {
+        try { src.disconnect(); } catch (_) {}
         try { gain.disconnect(); } catch (_) {}
-      }, Math.ceil((fadeSec + 0.12) * 1000));
+      };
+      src.stop(now + fadeSec + 0.05);
     } catch (_) {}
   }
 
@@ -168,7 +183,7 @@ class CatAudio {
     if (!this.enabled || this.volume <= 0.01 || this.eatActive) return;
     const ctx = this._ensureContext();
     const buf = this.buffers.eat;
-    if (!ctx || !buf) { if (!this.loaded) this._preload(); return; }
+    if (!ctx || !this.masterGain || !buf) { if (!this.loaded) this._preload(); return; }
     this.eatActive = true;
     const now = ctx.currentTime;
     const src = ctx.createBufferSource();
@@ -176,9 +191,9 @@ class CatAudio {
     src.loop = true;
     const gain = ctx.createGain();
     gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.exponentialRampToValueAtTime(Math.max(0.0002, 0.50 * this.volume), now + 0.25);
+    gain.gain.exponentialRampToValueAtTime(0.50, now + 0.25);
     src.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(this.masterGain);
     try { src.start(now, 0); } catch (_) { this.eatActive = false; return; }
     this.eatSource = src;
     this.eatGain = gain;
@@ -199,10 +214,11 @@ class CatAudio {
       gain.gain.cancelScheduledValues(now);
       gain.gain.setValueAtTime(Math.max(0.0001, gain.gain.value), now);
       gain.gain.exponentialRampToValueAtTime(0.0001, now + fadeSec);
-      setTimeout(() => {
-        try { src.stop(); } catch (_) {}
+      src.onended = () => {
+        try { src.disconnect(); } catch (_) {}
         try { gain.disconnect(); } catch (_) {}
-      }, Math.ceil((fadeSec + 0.1) * 1000));
+      };
+      src.stop(now + fadeSec + 0.05);
     } catch (_) {}
   }
 
@@ -246,11 +262,12 @@ class CatAudio {
     bp.Q.setValueAtTime(1.0, now);
     const nEnv = ctx.createGain();
     nEnv.gain.setValueAtTime(0.0001, now);
-    nEnv.gain.exponentialRampToValueAtTime(0.11 * this.volume, now + 0.018);
+    nEnv.gain.exponentialRampToValueAtTime(0.11, now + 0.018);
     nEnv.gain.exponentialRampToValueAtTime(0.0001, now + 0.12);
     noise.connect(bp);
     bp.connect(nEnv);
-    nEnv.connect(ctx.destination);
+    nEnv.connect(this.masterGain);
+    noise.onended = () => { try { noise.disconnect(); bp.disconnect(); nEnv.disconnect(); } catch (_) {} };
     noise.start(now);
     noise.stop(now + 0.13);
   }
@@ -258,7 +275,7 @@ class CatAudio {
   playSoftTap() {
     if (!this.enabled || this.volume <= 0.01) return;
     const ctx = this._ensureContext();
-    if (!ctx || !this.noiseBuffer) return;
+    if (!ctx || !this.masterGain || !this.noiseBuffer) return;
     const now = ctx.currentTime;
     const n = ctx.createBufferSource();
     n.buffer = this.noiseBuffer;
@@ -268,19 +285,22 @@ class CatAudio {
     lp.frequency.exponentialRampToValueAtTime(190, now + 0.075);
     const env = ctx.createGain();
     env.gain.setValueAtTime(0.0001, now);
-    env.gain.exponentialRampToValueAtTime(0.045 * this.volume, now + 0.01);
+    env.gain.exponentialRampToValueAtTime(0.045, now + 0.01);
     env.gain.exponentialRampToValueAtTime(0.0001, now + 0.085);
     n.connect(lp);
     lp.connect(env);
-    env.connect(ctx.destination);
+    env.connect(this.masterGain);
+    n.onended = () => { try { n.disconnect(); lp.disconnect(); env.disconnect(); } catch (_) {} };
     n.start(now);
     n.stop(now + 0.095);
   }
 
   playChatter() {
     if (!this.enabled) return;
+    if (this.chatterTimer) clearTimeout(this.chatterTimer);
     this._playBuffer('chirp', { volume: 0.28, rate: 1.18, offset: 0.02, duration: 0.28 });
-    setTimeout(() => {
+    this.chatterTimer = setTimeout(() => {
+      this.chatterTimer = null;
       if (this.enabled) this._playBuffer('chirp', { volume: 0.24, rate: 1.24, offset: 0.04, duration: 0.24 });
     }, 240);
   }
@@ -288,7 +308,7 @@ class CatAudio {
   playSniff() {
     if (!this.enabled || this.volume <= 0.01) return;
     const ctx = this._ensureContext();
-    if (!ctx || !this.noiseBuffer) return;
+    if (!ctx || !this.masterGain || !this.noiseBuffer) return;
     const now = ctx.currentTime;
     for (let i = 0; i < 2; i++) {
       const t = now + i * 0.15;
@@ -300,11 +320,12 @@ class CatAudio {
       bp.Q.setValueAtTime(1.6, t);
       const env = ctx.createGain();
       env.gain.setValueAtTime(0.0001, t);
-      env.gain.exponentialRampToValueAtTime(0.016 * this.volume, t + 0.02);
+      env.gain.exponentialRampToValueAtTime(0.016, t + 0.02);
       env.gain.exponentialRampToValueAtTime(0.0001, t + 0.085);
       n.connect(bp);
       bp.connect(env);
-      env.connect(ctx.destination);
+      env.connect(this.masterGain);
+      n.onended = () => { try { n.disconnect(); bp.disconnect(); env.disconnect(); } catch (_) {} };
       n.start(t);
       n.stop(t + 0.10);
     }
@@ -313,7 +334,7 @@ class CatAudio {
   playLand(strength = 1.0) {
     if (!this.enabled || this.volume <= 0.01) return;
     const ctx = this._ensureContext();
-    if (!ctx) return;
+    if (!ctx || !this.masterGain) return;
     const now = ctx.currentTime;
     const osc = ctx.createOscillator();
     osc.type = 'sine';
@@ -321,10 +342,11 @@ class CatAudio {
     osc.frequency.exponentialRampToValueAtTime(42, now + 0.08);
     const env = ctx.createGain();
     env.gain.setValueAtTime(0.0001, now);
-    env.gain.exponentialRampToValueAtTime(Math.min(0.065, 0.035 * strength) * this.volume, now + 0.012);
+    env.gain.exponentialRampToValueAtTime(Math.min(0.065, 0.035 * strength), now + 0.012);
     env.gain.exponentialRampToValueAtTime(0.0001, now + 0.10);
     osc.connect(env);
-    env.connect(ctx.destination);
+    env.connect(this.masterGain);
+    osc.onended = () => { try { osc.disconnect(); env.disconnect(); } catch (_) {} };
     osc.start(now);
     osc.stop(now + 0.11);
   }

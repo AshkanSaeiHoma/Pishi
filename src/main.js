@@ -2,6 +2,12 @@ const { app, BrowserWindow, Tray, Menu, screen, ipcMain, nativeImage, globalShor
 const path = require('path');
 const fs = require('fs');
 const { WindowTracker } = require('./window-tracker');
+const {
+  STOP_TOYS_SHORTCUT,
+  CONFIG_BOUNDS,
+  DEFAULT_CONFIG,
+  STATE_LABELS,
+} = require('./constants');
 
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
@@ -11,11 +17,15 @@ if (!gotLock) {
 
 app.commandLine.appendSwitch('disable-renderer-backgrounding');
 
-let mainWindow = null;
-let settingsWindow = null;
-let tray = null;
 let windowTracker = null;
 let cursorTimer = null;
+let cursorPollMs = 0;
+let topInterval = null;
+let saveConfigTimer = null;
+let trayRefreshTimer = null;
+let cachedDisplayPayload = null;
+let lastToolTip = '';
+let toysActive = false;
 let lastCursor = { x: -1, y: -1 };
 let lastIgnoreState = true;
 let currentStateLabel = 'sit';
@@ -27,43 +37,106 @@ let currentStatus = {
   arousal: 18,
   phaseLabel: 'آرام و تماشاگر',
   moodLabel: 'سرحال و مهربان',
+  laserActive: false,
+  ballActive: false,
+  paused: false,
 };
 let lastBondSavedAt = 0;
 let escapeRegistered = false;
 
 const CONFIG_PATH = path.join(app.getPath('userData'), 'cat-config.json');
 
-const DEFAULT_CONFIG = {
-  scale: 1.0,
-  volume: 85,
-  sassiness: 50,
-  vibeIntervalSec: 90,
-  alwaysOnTop: true,
-  soundEnabled: true,
-  roamMode: 'taskbar',
-  paused: false,
-  autonomous: true,
-  followCursor: true,
-  perchOnWindows: true,
-  vibeReminder: true,
-  openAtLogin: false,
-  bond: 55,
-};
+function clampNumber(value, min, max, fallback) {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return fallback;
+  return Math.max(min, Math.min(max, num));
+}
+
+function sanitizeConfigPatch(patch) {
+  if (!patch || typeof patch !== 'object') return {};
+  const clean = {};
+  const setNum = (key, transform = Math.round) => {
+    if (!(key in patch)) return;
+    const { min, max } = CONFIG_BOUNDS[key];
+    const num = Number(patch[key]);
+    if (!Number.isFinite(num)) return;
+    clean[key] = transform(Math.max(min, Math.min(max, num)));
+  };
+  setNum('scale', (v) => Math.round(v * 100) / 100);
+  setNum('volume');
+  setNum('sassiness');
+  setNum('vibeIntervalSec');
+  setNum('bond');
+  for (const key of ['alwaysOnTop', 'soundEnabled', 'paused', 'autonomous', 'followCursor', 'perchOnWindows', 'vibeReminder', 'openAtLogin']) {
+    if (key in patch) clean[key] = Boolean(patch[key]);
+  }
+  return clean;
+}
+
+function hardenWindow(win) {
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.webContents.on('will-navigate', (event) => {
+    event.preventDefault();
+  });
+}
 
 let config = loadConfig();
 
 function loadConfig() {
   try {
     if (fs.existsSync(CONFIG_PATH)) {
-      return { ...DEFAULT_CONFIG, ...JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf8')) };
+      const parsed = JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf8'));
+      return { ...DEFAULT_CONFIG, ...sanitizeConfigPatch(parsed) };
     }
   } catch (_) {}
   return { ...DEFAULT_CONFIG };
 }
 
-function saveConfig() {
+function writeConfigAtomic() {
+  const tmpPath = `${CONFIG_PATH}.tmp`;
   try {
-    fs.writeFileSync(CONFIG_PATH, JSON.stringify(config, null, 2), 'utf8');
+    fs.mkdirSync(path.dirname(CONFIG_PATH), { recursive: true });
+    fs.writeFileSync(tmpPath, JSON.stringify(config, null, 2), 'utf8');
+    fs.renameSync(tmpPath, CONFIG_PATH);
+  } catch (_) {
+    try {
+      if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+    } catch (_) {}
+  }
+}
+
+function scheduleSaveConfig(immediate = false) {
+  if (saveConfigTimer) {
+    clearTimeout(saveConfigTimer);
+    saveConfigTimer = null;
+  }
+  if (immediate) {
+    writeConfigAtomic();
+    return;
+  }
+  saveConfigTimer = setTimeout(() => {
+    saveConfigTimer = null;
+    writeConfigAtomic();
+  }, 250);
+}
+
+function getLoginItemOptions() {
+  const exePath = app.isPackaged
+    ? (process.env.PORTABLE_EXECUTABLE_FILE || process.execPath)
+    : process.execPath;
+  return {
+    path: exePath,
+    args: app.isPackaged ? [] : [path.resolve(__dirname, '..')],
+  };
+}
+
+function syncLoginItemFromOS() {
+  try {
+    const osState = Boolean(app.getLoginItemSettings(getLoginItemOptions()).openAtLogin);
+    if (osState !== config.openAtLogin) {
+      config.openAtLogin = osState;
+      scheduleSaveConfig();
+    }
   } catch (_) {}
 }
 
@@ -71,8 +144,7 @@ function applyLoginItemSetting() {
   try {
     app.setLoginItemSettings({
       openAtLogin: Boolean(config.openAtLogin),
-      path: process.execPath,
-      args: app.isPackaged ? [] : [path.resolve(__dirname, '..')],
+      ...getLoginItemOptions(),
     });
   } catch (_) {}
 }
@@ -113,21 +185,58 @@ function getUnifiedDisplayPayload() {
   };
 }
 
+function refreshDisplayPayload() {
+  cachedDisplayPayload = getUnifiedDisplayPayload();
+  return cachedDisplayPayload;
+}
+
+function getDisplayPayload() {
+  const payload = cachedDisplayPayload || refreshDisplayPayload();
+  return { ...payload, config };
+}
+
 function convertWin32Ledges(rawWindows) {
-  const payload = getUnifiedDisplayPayload();
+  const payload = cachedDisplayPayload || refreshDisplayPayload();
   const bounds = payload.bounds;
-  const sf = payload.scaleFactor || 1;
   const minTopY = Math.round(165 * config.scale);
 
   const ledges = [];
   for (const w of rawWindows) {
-    const l = Math.max(0, w.l / sf - bounds.x);
-    const r = Math.min(bounds.width, w.r / sf - bounds.x);
-    const t = w.t / sf - bounds.y;
-    const b = w.b / sf - bounds.y;
+    const rawW = w.r - w.l;
+    const rawH = w.b - w.t;
+    if (rawW <= 0 || rawH <= 0) continue;
+
+    let dl = w.l;
+    let dt = w.t;
+    let dr = w.r;
+    let db = w.b;
+    if (typeof screen.screenToDipRect === 'function') {
+      const dip = screen.screenToDipRect(null, { x: w.l, y: w.t, width: rawW, height: rawH });
+      dl = dip.x;
+      dt = dip.y;
+      dr = dip.x + dip.width;
+      db = dip.y + dip.height;
+    } else {
+      const sf = payload.scaleFactor || 1;
+      dl = w.l / sf;
+      dt = w.t / sf;
+      dr = w.r / sf;
+      db = w.b / sf;
+    }
+
+    const l = Math.max(0, dl - bounds.x);
+    const r = Math.min(bounds.width, dr - bounds.x);
+    const t = dt - bounds.y;
+    const b = db - bounds.y;
     if (r - l < 250 || b - t < 110) continue;
+
     // Ensure window top isn't clipped above the screen edge or flush under taskbar
-    const mon = payload.monitors.find((m) => (l + r) * 0.5 >= m.left && (l + r) * 0.5 <= m.right) || payload.monitors[0];
+    const cx = (l + r) * 0.5;
+    const cy = (t + b) * 0.5;
+    const mon =
+      payload.monitors.find((m) => cx >= m.left && cx <= m.right && cy >= m.top && cy <= m.taskbarTop) ||
+      payload.monitors.find((m) => cx >= m.left && cx <= m.right) ||
+      payload.monitors[0];
     if (t < mon.top + minTopY || t > mon.taskbarTop - Math.round(75 * config.scale)) continue;
     ledges.push({
       id: w.id,
@@ -150,8 +259,57 @@ function resolveTrackerScript() {
   return path.join(__dirname, '..', 'scripts', 'get_windows.ps1');
 }
 
+function getDesiredCursorPollMs() {
+  if (config.paused) return 180;
+  if (!toysActive && (currentStateLabel === 'sleep_curled' || currentStateLabel === 'sleep')) return 120;
+  return 26;
+}
+
+function syncCursorPollInterval() {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  const nextMs = getDesiredCursorPollMs();
+  if (cursorTimer && nextMs === cursorPollMs) return;
+  if (cursorTimer) clearInterval(cursorTimer);
+  cursorPollMs = nextMs;
+  cursorTimer = setInterval(() => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    const pt = screen.getCursorScreenPoint();
+    const bounds = (cachedDisplayPayload || refreshDisplayPayload()).bounds;
+    const rx = pt.x - bounds.x;
+    const ry = pt.y - bounds.y;
+    if (rx !== lastCursor.x || ry !== lastCursor.y) {
+      lastCursor = { x: rx, y: ry };
+      mainWindow.webContents.send('cursor-move', lastCursor);
+    }
+  }, cursorPollMs);
+}
+
+function updateTrackerLifecycle() {
+  const needed = Boolean(config.perchOnWindows || config.vibeReminder);
+  if (!needed) {
+    if (windowTracker) {
+      windowTracker.stop();
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('window-ledges', []);
+        mainWindow.webContents.send('ai-app-status', { app: null, fg: false });
+      }
+    }
+    return;
+  }
+  if (!windowTracker) {
+    const trackerScript = resolveTrackerScript();
+    if (!fs.existsSync(trackerScript)) return;
+    windowTracker = new WindowTracker(trackerScript, process.pid, ({ ledges, aiApp, aiFg }) => {
+      if (!mainWindow || mainWindow.isDestroyed()) return;
+      mainWindow.webContents.send('window-ledges', convertWin32Ledges(ledges));
+      mainWindow.webContents.send('ai-app-status', { app: aiApp, fg: aiFg });
+    }, 750);
+  }
+  windowTracker.start();
+}
+
 function createOverlayWindow() {
-  const info = getUnifiedDisplayPayload();
+  const info = refreshDisplayPayload();
   mainWindow = new BrowserWindow({
     x: info.bounds.x,
     y: info.bounds.y,
@@ -177,56 +335,48 @@ function createOverlayWindow() {
     },
   });
 
+  hardenWindow(mainWindow);
   mainWindow.setIgnoreMouseEvents(true, { forward: true });
   lastIgnoreState = true;
   if (config.alwaysOnTop) mainWindow.setAlwaysOnTop(true, 'screen-saver');
   mainWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
   mainWindow.loadFile(path.join(__dirname, 'index.html'));
 
-  const topInterval = setInterval(() => {
-    if (!mainWindow || mainWindow.isDestroyed()) { clearInterval(topInterval); return; }
+  topInterval = setInterval(() => {
+    if (!mainWindow || mainWindow.isDestroyed()) {
+      clearInterval(topInterval);
+      topInterval = null;
+      return;
+    }
     if (config.alwaysOnTop) mainWindow.setAlwaysOnTop(true, 'screen-saver');
   }, 5000);
 
-  cursorTimer = setInterval(() => {
-    if (!mainWindow || mainWindow.isDestroyed()) return;
-    const pt = screen.getCursorScreenPoint();
-    const bounds = mainWindow.getBounds();
-    const rx = pt.x - bounds.x;
-    const ry = pt.y - bounds.y;
-    if (rx !== lastCursor.x || ry !== lastCursor.y) {
-      lastCursor = { x: rx, y: ry };
-      mainWindow.webContents.send('cursor-move', lastCursor);
-    }
-  }, 26);
-
-  mainWindow.on('closed', () => {
-    if (cursorTimer) clearInterval(cursorTimer);
-    if (windowTracker) windowTracker.stop();
-    mainWindow = null;
-  });
+  syncCursorPollInterval();
 
   const syncDisplay = () => {
     if (!mainWindow || mainWindow.isDestroyed()) return;
-    const next = getUnifiedDisplayPayload();
+    const next = refreshDisplayPayload();
     mainWindow.setBounds(next.bounds);
-    mainWindow.webContents.send('display-changed', next);
+    mainWindow.webContents.send('display-changed', { ...next, config });
   };
   screen.on('display-metrics-changed', syncDisplay);
   screen.on('display-added', syncDisplay);
   screen.on('display-removed', syncDisplay);
 
-  const trackerScript = resolveTrackerScript();
-  if (fs.existsSync(trackerScript)) {
-    windowTracker = new WindowTracker(trackerScript, process.pid, ({ ledges, aiApp, aiFg }) => {
-      if (!mainWindow || mainWindow.isDestroyed()) return;
-      mainWindow.webContents.send('window-ledges', convertWin32Ledges(ledges));
-      mainWindow.webContents.send('ai-app-status', { app: aiApp, fg: aiFg });
-    });
-    windowTracker.start();
-  }
+  mainWindow.on('closed', () => {
+    if (topInterval) { clearInterval(topInterval); topInterval = null; }
+    if (cursorTimer) { clearInterval(cursorTimer); cursorTimer = null; cursorPollMs = 0; }
+    if (windowTracker) windowTracker.stop();
+    screen.removeListener('display-metrics-changed', syncDisplay);
+    screen.removeListener('display-added', syncDisplay);
+    screen.removeListener('display-removed', syncDisplay);
+    mainWindow = null;
+  });
 
-  // Escape is registered dynamically only while laser or yarn ball is active.
+  updateTrackerLifecycle();
+
+  // Stop-toys hotkey (Ctrl+Alt+X) is registered dynamically only while laser or yarn ball is active,
+  // avoiding hijacking global Escape across IDEs, editors, and dialogs.
 }
 
 function openSettingsWindow() {
@@ -235,11 +385,15 @@ function openSettingsWindow() {
     settingsWindow.focus();
     return;
   }
+  const primaryWorkArea = screen.getPrimaryDisplay().workArea;
+  const targetHeight = Math.max(520, Math.min(720, primaryWorkArea.height - 48));
   settingsWindow = new BrowserWindow({
-    width: 452,
-    height: 735,
+    width: 458,
+    height: targetHeight,
+    minWidth: 420,
+    minHeight: 520,
     useContentSize: true,
-    resizable: false,
+    resizable: true,
     minimizable: true,
     maximizable: false,
     autoHideMenuBar: true,
@@ -252,6 +406,7 @@ function openSettingsWindow() {
       nodeIntegration: false,
     },
   });
+  hardenWindow(settingsWindow);
   settingsWindow.loadFile(path.join(__dirname, 'settings.html'));
   settingsWindow.on('closed', () => { settingsWindow = null; });
 }
@@ -263,59 +418,55 @@ function sendCmd(type, value) {
 }
 
 function syncEscapeShortcut(active) {
-  if (active && !escapeRegistered) {
+  toysActive = Boolean(active);
+  syncCursorPollInterval();
+  if (toysActive && !escapeRegistered) {
     try {
-      escapeRegistered = globalShortcut.register('Escape', () => {
+      escapeRegistered = globalShortcut.register(STOP_TOYS_SHORTCUT, () => {
         sendCmd('stopToys', null);
         syncEscapeShortcut(false);
       });
     } catch (_) {
       escapeRegistered = false;
     }
-  } else if (!active && escapeRegistered) {
-    try { globalShortcut.unregister('Escape'); } catch (_) {}
+  } else if (!toysActive && escapeRegistered) {
+    try { globalShortcut.unregister(STOP_TOYS_SHORTCUT); } catch (_) {}
     escapeRegistered = false;
   }
 }
 
-function updateConfigPatch(patch) {
+function scheduleTrayRefresh() {
+  if (trayRefreshTimer) return;
+  trayRefreshTimer = setTimeout(() => {
+    trayRefreshTimer = null;
+    refreshTrayMenu();
+  }, 120);
+}
+
+function updateConfigPatch(patch, sender = null) {
+  const clean = sanitizeConfigPatch(patch);
+  if (Object.keys(clean).length === 0) return;
   const prevLogin = config.openAtLogin;
-  config = { ...config, ...patch };
-  saveConfig();
-  if (patch.alwaysOnTop !== undefined && mainWindow && !mainWindow.isDestroyed()) {
+  const prevTop = config.alwaysOnTop;
+  const prevTrackerNeeded = Boolean(config.perchOnWindows || config.vibeReminder);
+  config = { ...config, ...clean };
+  scheduleSaveConfig();
+  if (clean.alwaysOnTop !== undefined && clean.alwaysOnTop !== prevTop && mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.setAlwaysOnTop(config.alwaysOnTop, config.alwaysOnTop ? 'screen-saver' : 'normal');
   }
-  if (patch.openAtLogin !== undefined && patch.openAtLogin !== prevLogin) {
+  if (clean.openAtLogin !== undefined && clean.openAtLogin !== prevLogin) {
     applyLoginItemSetting();
   }
+  if (Boolean(config.perchOnWindows || config.vibeReminder) !== prevTrackerNeeded) {
+    updateTrackerLifecycle();
+  }
+  if (clean.paused !== undefined) syncCursorPollInterval();
   sendCmd('setConfig', config);
-  refreshTrayMenu();
-  if (settingsWindow && !settingsWindow.isDestroyed()) {
+  scheduleTrayRefresh();
+  if (settingsWindow && !settingsWindow.isDestroyed() && settingsWindow.webContents !== sender) {
     settingsWindow.webContents.send('settings-config', config);
   }
 }
-
-const STATE_LABELS = {
-  idle: 'ایستاده',
-  walk: 'در حال راه رفتن',
-  run: 'در حال دویدن',
-  stretch: 'کش‌وقوس',
-  sit: 'نشسته',
-  groom: 'لیس زدن پنجه',
-  yawn: 'خمیازه کشیدن',
-  loaf: 'استراحت (لم‌داده)',
-  sleep: 'خوابیده',
-  sleep_curled: 'خواب جمع‌شده',
-  sniff: 'بو کشیدن',
-  eat: 'در حال غذا خوردن',
-  pounce: 'شکار و پرش بازیگوش',
-  belly: 'غلت روی شکم',
-  jump: 'در حال پرش روی پنجره',
-  pet: 'در حال ناز شدن (خُرخُر)',
-  swat: 'عصبی! پنجه زدن',
-  play_tap: 'بازی آرام با پنجه',
-  picked: 'بلند شده',
-};
 
 function buildContextMenu() {
   const forceAction = (state) => sendCmd('setState', state);
@@ -324,8 +475,8 @@ function buildContextMenu() {
     { label: `انرژی: ${currentStatus.energy}% | سیری: ${currentStatus.hunger ?? 80}% | صمیمیت: ${currentStatus.bond}%`, enabled: false },
     { type: 'separator' },
     { label: 'غذا بده (کاسه غذا)', click: () => sendCmd('feed', null) },
-    { label: 'لیزر قرمز (روشن / خاموش)', click: () => sendCmd('toggleLaser', null) },
-    { label: 'توپ کاموایی (بنداز / بردار)', click: () => sendCmd('toggleBall', null) },
+    { label: 'لیزر قرمز', type: 'checkbox', checked: Boolean(currentStatus.laserActive), click: () => sendCmd('toggleLaser', null) },
+    { label: 'توپ کاموایی', type: 'checkbox', checked: Boolean(currentStatus.ballActive), click: () => sendCmd('toggleBall', null) },
     { label: 'تنظیمات و وضعیت...', click: () => openSettingsWindow() },
     { type: 'separator' },
     {
@@ -394,10 +545,10 @@ function createTray() {
   tray.on('double-click', () => openSettingsWindow());
 }
 
-ipcMain.handle('get-display-info', () => getUnifiedDisplayPayload());
+ipcMain.handle('get-display-info', () => getDisplayPayload());
 ipcMain.handle('settings-get-state', () => ({ config, status: currentStatus }));
 
-ipcMain.on('settings-update-config', (_e, patch) => updateConfigPatch(patch));
+ipcMain.on('settings-update-config', (e, patch) => updateConfigPatch(patch, e.sender));
 ipcMain.on('settings-action', (_e, action) => {
   if (action === 'feed') sendCmd('feed', null);
   else if (action === 'laser') sendCmd('toggleLaser', null);
@@ -405,6 +556,12 @@ ipcMain.on('settings-action', (_e, action) => {
   else if (action === 'zoomies') sendCmd('zoomies', null);
   else if (action === 'jumpWindow') sendCmd('jumpWindow', null);
   else if (action === 'vibePlea') sendCmd('vibePlea', null);
+  else if (action === 'pauseToggle') updateConfigPatch({ paused: !config.paused });
+  else if (action === 'center') sendCmd('center', null);
+  else if (action === 'resetDefaults') {
+    const { bond: _keepBond, ...prefs } = DEFAULT_CONFIG;
+    updateConfigPatch(prefs);
+  }
 });
 
 ipcMain.on('set-ignore-mouse', (_event, ignore) => {
@@ -421,8 +578,10 @@ ipcMain.on('open-context-menu', () => {
 });
 
 ipcMain.on('cat-state-changed', (_event, state) => {
+  if (state === currentStateLabel) return;
   currentStateLabel = state;
-  refreshTrayMenu();
+  syncCursorPollInterval();
+  scheduleTrayRefresh();
 });
 
 ipcMain.on('set-toys-active', (_event, active) => {
@@ -431,32 +590,49 @@ ipcMain.on('set-toys-active', (_event, active) => {
 
 ipcMain.on('cat-status-update', (_event, status) => {
   if (!status) return;
+  const toysChanged =
+    Boolean(status.laserActive) !== Boolean(currentStatus.laserActive) ||
+    Boolean(status.ballActive) !== Boolean(currentStatus.ballActive);
   currentStatus = status;
-  if (status.state) currentStateLabel = status.state;
+  if (status.state && status.state !== currentStateLabel) {
+    currentStateLabel = status.state;
+    syncCursorPollInterval();
+  }
+  if (toysChanged) scheduleTrayRefresh();
   if (typeof status.bond === 'number') {
     const now = Date.now();
-    if (Math.abs(status.bond - config.bond) >= 2 && now - lastBondSavedAt > 15000) {
-      config.bond = Math.round(status.bond);
-      saveConfig();
+    const clampedBond = Math.round(clampNumber(status.bond, 10, 100, config.bond));
+    if (Math.abs(clampedBond - config.bond) >= 2 && now - lastBondSavedAt > 15000) {
+      config.bond = clampedBond;
+      scheduleSaveConfig();
       lastBondSavedAt = now;
     }
   }
   if (tray) {
-    tray.setToolTip(
-      `بریتیش شورت‌هیر • ${STATE_LABELS[currentStateLabel] || ''} (${status.phaseLabel || ''})\nانرژی: ${status.energy}% | سیری: ${status.hunger ?? 80}% | صمیمیت: ${status.bond}%`
-    );
+    const tip = `بریتیش شورت‌هیر • ${STATE_LABELS[currentStateLabel] || ''} (${status.phaseLabel || ''})\nانرژی: ${status.energy}% | سیری: ${status.hunger ?? 80}% | صمیمیت: ${status.bond}%`;
+    if (tip !== lastToolTip) {
+      lastToolTip = tip;
+      tray.setToolTip(tip);
+    }
   }
   if (settingsWindow && !settingsWindow.isDestroyed()) {
     settingsWindow.webContents.send('settings-status', status);
   }
 });
 
+app.on('second-instance', () => {
+  openSettingsWindow();
+});
+
 app.on('before-quit', () => {
+  if (trayRefreshTimer) { clearTimeout(trayRefreshTimer); trayRefreshTimer = null; }
+  if (saveConfigTimer) { scheduleSaveConfig(true); }
   if (windowTracker) windowTracker.stop();
   globalShortcut.unregisterAll();
 });
 
 app.whenReady().then(() => {
+  syncLoginItemFromOS();
   createOverlayWindow();
   createTray();
 });
