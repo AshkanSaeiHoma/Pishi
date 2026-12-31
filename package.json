@@ -1,0 +1,54 @@
+{
+  "name": "british-shorthair-desktop-cat",
+  "version": "2.0.0",
+  "author": "Local",
+  "description": "Photorealistic British Shorthair desktop pet for Windows",
+  "main": "src/main.js",
+  "scripts": {
+    "start": "electron .",
+    "process-sprites": "python scripts/process_sprites.py",
+    "build:exe": "electron-builder --win portable --x64"
+  },
+  "build": {
+    "appId": "com.local.british-shorthair-cat",
+    "productName": "British Shorthair Cat",
+    "icon": "assets/app-icon.ico",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "src/**/*",
+      "assets/sprites/**/*",
+      "assets/sounds/*.mp3",
+      "assets/tray-icon.png",
+      "assets/app-icon.ico",
+      "scripts/get_windows.ps1",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "scripts/get_windows.ps1",
+        "to": "scripts/get_windows.ps1"
+      }
+    ],
+    "asar": true,
+    "win": {
+      "target": [
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "assets/app-icon.ico"
+    },
+    "portable": {
+      "artifactName": "British-Shorthair-Cat.exe"
+    }
+  },
+  "devDependencies": {
+    "electron": "^45.8.3",
+    "electron-builder": "^26.0.0"
+  }
+}
