@@ -96,7 +96,8 @@ test('belly trap only triggers on belly frame 2, never when hovering sit paws', 
   assert.equal(e.state, 'pet');
 
   e.setState('belly', { bypassGuard: true });
-  e.frameIndex = 2;
+  e._setKeyframe(2, 'belly');
+  assert.equal(e.getKeyframeFloat('belly'), 2, 'belly keyframe 2 should map cleanly through interpFactor');
   e.swatCooldown = 0;
   e.moodCooldown = 0;
   e.hoverTime = 0.23;
@@ -105,15 +106,20 @@ test('belly trap only triggers on belly frame 2, never when hovering sit paws', 
   assert.equal(e.state, 'swat');
 });
 
-test('walk strip uses 7 frames and stays strictly in range 0..6', () => {
+test('walk strip stays strictly in valid manifest frame range across full cycle', () => {
   const { CatEngine, manifest, audioStub } = loadCatEngineContext();
-  assert.equal(manifest.animations.walk.frameCount, 7);
+  const walkMeta = manifest.animations.walk;
+  assert.equal(walkMeta.baseFrameCount || walkMeta.frameCount, 7);
+  assert.ok(walkMeta.frameCount >= 7);
   const e = new CatEngine(manifest, audioStub);
   e.setState('walk', { bypassGuard: true });
+  const seen = new Set();
   for (let i = 0; i < 80; i++) {
     e.update(0.05);
-    assert.ok(e.frameIndex >= 0 && e.frameIndex < 7, `frameIndex out of range: ${e.frameIndex}`);
+    assert.ok(e.frameIndex >= 0 && e.frameIndex < walkMeta.frameCount, `frameIndex out of range: ${e.frameIndex}`);
+    seen.add(e.frameIndex);
   }
+  assert.ok(seen.size >= Math.min(walkMeta.frameCount, 10), `Expected smooth cycling across frames, saw ${seen.size}`);
 });
 
 test('needs stay bounded within 0..100 during prolonged sleep and run', () => {

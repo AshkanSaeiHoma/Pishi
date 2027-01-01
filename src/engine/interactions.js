@@ -74,7 +74,8 @@
       engine.swatCursorTarget = { x: cx, y: cy };
       const sc = engine.config.scale;
       const relY = (engine.y - cy) / (208 * sc);
-      const inBellyTrap = (engine.state === 'belly' && engine.frameIndex === 2);
+      const bellyKf = engine.getKeyframeFloat ? engine.getKeyframeFloat('belly') : engine.frameIndex;
+      const inBellyTrap = (engine.state === 'belly' && bellyKf >= 1.65 && bellyKf <= 2.45);
       const isGentleStroke = (moveDist >= 2 && moveDist <= 28);
       const isRoughShake = (moveDist > 38);
       if (isRoughShake) engine.shakeAccum += dt * 3.0;
@@ -107,7 +108,8 @@
 
       if (engine.state === 'belly' && engine.hoverTime >= 0.25 && engine.moodCooldown <= 0) {
         if (engine.needs.bond >= 72 && Math.random() < 0.65) {
-          engine._setFrame(3);
+          if (engine._setKeyframe) engine._setKeyframe(3, 'belly');
+          else engine._setFrame(3);
           engine.audio && engine.audio.startPurr();
           engine._spawnHeart();
           engine.needs.mood = Math.min(100, engine.needs.mood + 6);

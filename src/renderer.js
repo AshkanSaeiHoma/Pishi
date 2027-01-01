@@ -504,9 +504,10 @@
     if (hitTestCat(e.clientX, e.clientY) || hitTestYarnBall(e.clientX, e.clientY)) window.desktopCat.openContextMenu();
   });
 
-  function drawFrameSolid(img, meta, frameIdx, dx, dy, drawW, drawH, breathAmt, key, mesh, rotAngle) {
+  function drawFrameSolid(img, meta, frameIdx, dx, dy, drawW, drawH, breathAmt, key, mesh, rotAngle, keyFrame) {
     const srcX = frameIdx * meta.cellWidth;
-    const wiggle = (key === 'pounce' && frameIdx === 1) ? engine.wiggleX : 0;
+    const kf = Number.isFinite(keyFrame) ? keyFrame : frameIdx;
+    const wiggle = (key === 'pounce' && Math.abs(kf - 1) < 0.25) ? engine.wiggleX : 0;
     if (mesh && mesh.active && mesh.strips) {
       const strips = mesh.strips;
       const n = strips.length;
@@ -561,7 +562,8 @@
     const sySquash = mesh.active ? 1.0 : (1.0 - engine.squash * 0.82);
     const shakeX = engine.shakeTime > 0 ? Math.sin(engine.shakeTime * 115) * engine.shakeAmp : 0;
     const shakeY = engine.shakeTime > 0 ? Math.cos(engine.shakeTime * 135) * (engine.shakeAmp * 0.42) : 0;
-    const hissPuff = (info.key === 'swat' && info.frame === 1) ? 1.032 : 1.0;
+    const kf = Number.isFinite(info.keyFrame) ? info.keyFrame : frame;
+    const hissPuff = (info.key === 'swat' && kf >= 0.65 && kf <= 1.55) ? 1.032 : 1.0;
     const posX = engine.x + engine.lungeX + shakeX;
     const posY = engine.y + engine.strideBobY + shakeY;
     const rotAngle = engine.dragging
@@ -594,7 +596,7 @@
         breathAmt,
         engine,
         simDt: lastSimDt,
-        wiggleX: (info.key === 'pounce' && frame === 1) ? engine.wiggleX : 0,
+        wiggleX: (info.key === 'pounce' && Math.abs(kf - 1) < 0.25) ? engine.wiggleX : 0,
       });
       if (drawn) {
         const left = flipSign > 0 ? posX - anchorX : posX - (drawW - anchorX);
@@ -613,7 +615,7 @@
       ctx.translate(0, pivotY); ctx.rotate(rotAngle); ctx.translate(0, -pivotY);
     }
     ctx.scale(turnScaleX * sxSquash * hissPuff, sySquash * hissPuff);
-    drawFrameSolid(img, meta, frame, -anchorX, -anchorY + extraLiftY, drawW, drawH, breathAmt, info.key, mesh, rotAngle);
+    drawFrameSolid(img, meta, frame, -anchorX, -anchorY + extraLiftY, drawW, drawH, breathAmt, info.key, mesh, rotAngle, kf);
     ctx.restore();
 
     const left = flipSign > 0 ? posX - anchorX : posX - (drawW - anchorX);
@@ -625,9 +627,10 @@
     const sw = engine.curShadowW;
     if (!sw || sw <= 1 || engine.dragging || engine.state === 'jump') return;
     const surfTop = engine.y;
+    const kf = Number.isFinite(info.keyFrame) ? info.keyFrame : info.frame;
     const airFactor = Math.max(0.18, 1.0 - Math.max(0, -engine.strideBobY * 1.4) / 230)
-      * (info.key === 'run' && info.frame === 2 ? 0.48 : 1.0)
-      * (info.key === 'pounce' && info.frame === 3 ? 0.38 : 1.0);
+      * (info.key === 'run' && kf >= 1.5 && kf <= 2.65 ? 0.48 : 1.0)
+      * (info.key === 'pounce' && kf >= 2.25 && kf <= 3.75 ? 0.38 : 1.0);
     const rx = sw * sc * 0.56 * (0.78 + 0.22 * airFactor);
     const ry = Math.max(5, 8.8 * sc * airFactor);
     if (webglMesh) {

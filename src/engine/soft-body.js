@@ -207,7 +207,8 @@
     stepSecondaryMotion(sb, engine, safeDt);
 
     // Purr micro-tremor envelope
-    const isPurring = engine.state === 'pet' || (engine.state === 'belly' && engine.frameIndex === 3);
+    const bellyKf = engine.getKeyframeFloat ? engine.getKeyframeFloat('belly') : engine.frameIndex;
+    const isPurring = engine.state === 'pet' || (engine.state === 'belly' && bellyKf >= 2.65);
     const targetPurr = isPurring ? 1.0 : 0.0;
     sb.purrAmp += (targetPurr - sb.purrAmp) * Math.min(1, safeDt * 5.0);
     if (sb.purrAmp > 0.01) {

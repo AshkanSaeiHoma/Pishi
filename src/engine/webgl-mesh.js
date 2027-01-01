@@ -443,14 +443,15 @@
         crossfade.curKey = key;
         crossfade.curFrame = frame;
         crossfade.curMeta = meta;
+        const isInterp = meta && meta.interpFactor > 1;
         if (crossfade.prevKey === key && key === 'walk') {
-          crossfade.duration = 0.088;
+          crossfade.duration = isInterp ? 0.028 : 0.088;
         } else if (crossfade.prevKey === key && key === 'run') {
-          crossfade.duration = 0.068;
+          crossfade.duration = isInterp ? 0.022 : 0.068;
         } else if (crossfade.prevKey === key && key === 'sit') {
           crossfade.duration = 0.042;
         } else if (crossfade.prevKey === key) {
-          crossfade.duration = 0.115;
+          crossfade.duration = isInterp ? 0.042 : 0.115;
         } else {
           // Cross-posture transition (e.g. idle -> walk or sit -> loaf)
           crossfade.duration = 0.095;

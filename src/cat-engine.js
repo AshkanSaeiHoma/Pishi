@@ -654,14 +654,51 @@ class CatEngine {
     this.frameIndex = nextFrame;
   }
 
+  getInterpFactor(state = this.state) {
+    const m = this.getAnimMeta(state);
+    return (m && m.interpFactor > 1) ? m.interpFactor : 1;
+  }
+
+  getKeyframeFloat(state = this.state, frame = this.frameIndex) {
+    return frame / this.getInterpFactor(state);
+  }
+
+  _setKeyframe(kf, state = this.state) {
+    const m = this.getAnimMeta(state);
+    const f = (m && m.interpFactor > 1) ? m.interpFactor : 1;
+    const idx = Math.round(kf * f);
+    this.frameIndex = Math.max(0, Math.min(m.frameCount - 1, idx));
+  }
+
+  _setSegmentFrame(k0, k1, progress, state = this.state) {
+    const m = this.getAnimMeta(state);
+    const f = (m && m.interpFactor > 1) ? m.interpFactor : 1;
+    const p = Math.max(0, Math.min(1, progress));
+    const idx = Math.round((k0 + (k1 - k0) * p) * f);
+    this.frameIndex = Math.max(0, Math.min(m.frameCount - 1, idx));
+  }
+
+  _sampleCurve(arr, kf) {
+    if (!Array.isArray(arr) || arr.length === 0) return 1.0;
+    const n = arr.length;
+    const wrapped = ((kf % n) + n) % n;
+    const i0 = Math.floor(wrapped);
+    const i1 = (i0 + 1) % n;
+    const frac = wrapped - i0;
+    return arr[i0] * (1 - frac) + arr[i1] * frac;
+  }
+
   getCurrentDrawInfo() {
     const meta = this.getAnimMeta(this.state);
     const key = this.getVisualKey(this.state);
     const isProfile = ['walk', 'run', 'idle', 'stretch', 'sniff', 'eat', 'pounce'].includes(key) || this.state === 'eat' || this.state === 'play_tap';
+    const frame = Math.min(meta.frameCount - 1, Math.max(0, this.frameIndex));
+    const factor = (meta && meta.interpFactor > 1) ? meta.interpFactor : 1;
     return {
       key,
       meta,
-      frame: Math.min(meta.frameCount - 1, Math.max(0, this.frameIndex)),
+      frame,
+      keyFrame: frame / factor,
       facing: isProfile ? this.visualFacing : 1,
     };
   }
@@ -768,7 +805,7 @@ class CatEngine {
     } else if (next === 'eat') {
       if (this.foodBowl) this.facing = this.foodBowl.x >= this.x ? 1 : -1;
       this.stateDuration = 5.6;
-      this.frameIndex = 1;
+      this._setKeyframe(1, 'eat');
       this.audio && this.audio.startEating();
     } else if (next === 'pounce') {
       if (opts.dir) this.facing = opts.dir;
@@ -800,7 +837,9 @@ class CatEngine {
     } else if (next === 'yawn') {
       this.yawnCooldown = 38 + Math.random() * 20;
       const m = this.getAnimMeta('yawn');
-      this.stateDuration = m.frameCount / m.fps + 0.65;
+      const baseN = m.baseFrameCount || m.frameCount;
+      const baseFps = m.baseFps || m.fps;
+      this.stateDuration = baseN / baseFps + 0.65;
     } else if (next === 'loaf') {
       this.stateDuration = opts.duration ?? (22.0 + Math.random() * 20.0);
       this.blinkTimer = 3.6 + Math.random() * 4.0;
@@ -847,12 +886,13 @@ class CatEngine {
       this.tapTarget = opts.target || 'yarn';
       this.speedFactor = 0;
       this.vx = 0;
-      this.frameIndex = this.getAnimMeta('swat').frameCount >= 3 ? 2 : 0;
+      this.frameIndex = 0;
+      this._setKeyframe(2, 'swat');
       this.stateDuration = 0.46;
       this.needs.boredom = Math.max(0, this.needs.boredom - 12);
     } else if (next === 'jump') {
       this.stateDuration = 99;
-      this.frameIndex = 1;
+      this._setKeyframe(1, 'jump');
     } else if (next === 'ledge_grab') {
       this.stateDuration = 99;
       this.frameIndex = 0;
@@ -888,7 +928,7 @@ class CatEngine {
     const sc = this.config.scale;
     const crouchDur = j.crouchDur || 0.24;
     if (j.phase === 'crouch') {
-      this.frameIndex = 1;
+      this._setKeyframe(1, 'jump');
       const u = Math.min(1, j.t / crouchDur);
       this.squash = Math.min(0.28, (0.18 + Math.abs(j.vy0 || 500) / (2800 * sc) * 0.10)) * Math.sin(u * Math.PI * 0.5);
       if (j.t >= crouchDur) {
@@ -900,7 +940,7 @@ class CatEngine {
           this.mods.softBody.impulse(this.softBody, { stretchVel: 2.8, lagVx: -32 * sc });
         }
         this._spawnDust(1.1);
-        this.frameIndex = 2;
+        this._setKeyframe(2, 'jump');
       }
       return;
     }
@@ -916,7 +956,7 @@ class CatEngine {
       this.vy = vy;
       const rawSlope = Math.atan2(vy, Math.max(120 * sc, Math.abs(vx)));
       this.bodyPitch = Math.max(-0.34, Math.min(0.34, rawSlope * 0.45 * this.facing));
-      this.frameIndex = u < 0.22 ? 2 : (u < 0.78 ? 3 : 4);
+      this._setSegmentFrame(2, 4, u, 'jump');
       if (u >= 1) {
         const impactVy = Math.abs(vy);
         this.x = j.ex;
@@ -936,18 +976,21 @@ class CatEngine {
         this._spawnDust(Math.min(1.5, 0.9 + impactVy / (850 * sc)));
         j.phase = 'land';
         j.t = 0;
-        this.frameIndex = 5;
+        this._setKeyframe(4, 'jump');
       }
       return;
     }
-    if (j.phase === 'land' && j.t >= 0.22) {
-      this.jumpData = null;
-      if (this.uiJumpThenTarget && this.uiTargetPending && this.mods.uiAwareness) {
-        this.mods.uiAwareness.onReachedUiTarget(this);
-        return;
+    if (j.phase === 'land') {
+      this._setSegmentFrame(4, 5, Math.min(1, j.t / 0.16), 'jump');
+      if (j.t >= 0.22) {
+        this.jumpData = null;
+        if (this.uiJumpThenTarget && this.uiTargetPending && this.mods.uiAwareness) {
+          this.mods.uiAwareness.onReachedUiTarget(this);
+          return;
+        }
+        this._enterPhase('calm_perch', true);
+        this.setState('sit', { bypassGuard: true, duration: 14.0 });
       }
-      this._enterPhase('calm_perch', true);
-      this.setState('sit', { bypassGuard: true, duration: 14.0 });
     }
   }
 
@@ -1157,11 +1200,16 @@ class CatEngine {
 
     if (this.state === 'walk') {
       const m = this.getAnimMeta('walk');
+      const walkF = (m.interpFactor > 1) ? m.interpFactor : 1;
       const walkFps = m.fps * Math.max(0.72, Math.min(1.15, this.speedFactor * this.walkSpeedScale));
-      const fIdx = walkSeq[Math.floor(this.animTime * walkFps) % walkSeq.length];
+      const useInterpLoop = walkF > 1 && Boolean(m.interpLoop);
+      const fIdx = useInterpLoop
+        ? (Math.floor(this.animTime * walkFps) % m.frameCount)
+        : walkSeq[Math.floor(this.animTime * walkFps) % walkSeq.length];
       this._setFrame(fIdx);
       const strideCurves = this.constants.WALK_STRIDE_SPEED || [1, 1, 1, 1, 1, 1, 1];
-      const strideMul = strideCurves[fIdx % strideCurves.length] ?? 1.0;
+      const kf = fIdx / walkF;
+      const strideMul = useInterpLoop ? this._sampleCurve(strideCurves, kf) : (strideCurves[fIdx % strideCurves.length] ?? 1.0);
       let desiredFactor = this.walkSpeedScale;
       if (this.stateTimer < 0.42) desiredFactor *= (this.stateTimer / 0.42);
       if (this.stateDuration - this.stateTimer < 0.55) {
@@ -1173,7 +1221,8 @@ class CatEngine {
         if (distLeft <= 18 * sc) { this.x = this.targetX; this.targetX = null; this.mods.brain.chooseNextState(this); return; }
       }
       this.speedFactor += (desiredFactor - this.speedFactor) * Math.min(1, dt * 4.5);
-      const phase = (this.animTime * walkFps) * (Math.PI * 2 / walkSeq.length);
+      const cycleLen = useInterpLoop ? m.frameCount : walkSeq.length;
+      const phase = (this.animTime * walkFps) * (Math.PI * 2 / cycleLen);
       this.strideBobY = Math.abs(Math.sin(phase)) * -1.8 * sc * Math.min(1, this.speedFactor);
       this.bodyPitch = Math.sin(phase * 2) * 0.005 * this.facing * Math.min(1, this.speedFactor);
       this.vx = this.facing * 94 * sc * strideMul * this.speedFactor;
@@ -1201,12 +1250,13 @@ class CatEngine {
       }
     } else if (this.state === 'run') {
       const m = this.getAnimMeta('run');
+      const runF = (m.interpFactor > 1) ? m.interpFactor : 1;
       if (this.skidTimer > 0) {
         this.skidTimer = Math.max(0, this.skidTimer - dt);
         this.vx *= Math.exp(-8.5 * dt);
         this.x = Math.max(sb.left + 8, Math.min(sb.right - 8, this.x + this.vx * dt));
         this.bodyPitch = -Math.sign(this.vx || this.facing) * 0.085;
-        this._setFrame(0);
+        this._setKeyframe(0, 'run');
         this.skidDustTimer -= dt;
         if (this.skidDustTimer <= 0) { this.skidDustTimer = 0.085; this._spawnDust(0.75); }
         if (this.skidTimer <= 0 && this.skidNextFacing !== null) {
@@ -1218,14 +1268,15 @@ class CatEngine {
         const phaseF = (this.animTime * m.fps) % m.frameCount;
         const rIdx = Math.floor(phaseF);
         this._setFrame(rIdx);
+        const kf = phaseF / runF;
         const runCurves = this.constants.RUN_STRIDE_SPEED || [0.85, 1.0, 1.32, 1.0, 0.85, 0.98];
-        const leapBoost = runCurves[rIdx % runCurves.length] ?? 1.0;
+        const leapBoost = runF > 1 ? this._sampleCurve(runCurves, kf) : (runCurves[rIdx % runCurves.length] ?? 1.0);
         const distToEdge = this.facing > 0 ? (sb.right - this.x) : (this.x - sb.left);
         let desiredRun = Math.min(1, this.stateTimer / 0.28);
         if (distToEdge < 180 * sc) desiredRun = Math.min(desiredRun, Math.max(0.32, distToEdge / (180 * sc)));
         this.speedFactor += (desiredRun - this.speedFactor) * Math.min(1, dt * 9);
-        if (phaseF >= 1.7 && phaseF <= 3.2) {
-          const u = (phaseF - 1.7) / 1.5;
+        if (kf >= 1.7 && kf <= 3.2) {
+          const u = (kf - 1.7) / 1.5;
           this.strideBobY = -Math.sin(u * Math.PI) * 10 * sc;
           this.bodyPitch = Math.cos(u * Math.PI) * -0.045 * this.facing;
         } else {
@@ -1257,45 +1308,53 @@ class CatEngine {
           this.mods.particles.spawnKibbleCrumb(this, this.foodBowl.x, this.foodBowl.y);
         }
       }
-      this._setFrame(1);
+      this._setKeyframe(1, 'eat');
       this.strideBobY = Math.sin(this.animTime * 4.8) * 0.9 * sc;
       this.vx = 0;
     } else if (this.state === 'pounce') {
       const t = this.stateTimer;
-      if (t < 0.45) this._setFrame(0);
+      if (t < 0.45) this._setKeyframe(0, 'pounce');
       else if (t < 1.35) {
-        this._setFrame(1);
+        this._setKeyframe(1, 'pounce');
         this.wiggleX = Math.sin(t * 28) * 3.2 * sc;
         if (!this.pounceChattered && t > 0.65) { this.pounceChattered = true; this.audio && this.audio.playChatter(); }
-      } else if (t < 1.58) { this._setFrame(2); this.x = Math.max(sb.left, Math.min(sb.right, this.x + this.facing * 185 * sc * dt)); }
-      else if (t < 1.90) { this._setFrame(3); const u = (t - 1.58) / 0.32; this.strideBobY = -Math.sin(u * Math.PI) * 34 * sc; this.x = Math.max(sb.left, Math.min(sb.right, this.x + this.facing * 260 * sc * dt)); }
-      else if (t < 2.22) {
-        this._setFrame(4);
+      } else if (t < 1.58) {
+        this._setSegmentFrame(1, 2, (t - 1.35) / 0.23, 'pounce');
+        this.x = Math.max(sb.left, Math.min(sb.right, this.x + this.facing * 185 * sc * dt));
+      } else if (t < 1.90) {
+        this._setSegmentFrame(2, 4, (t - 1.58) / 0.32, 'pounce');
+        const u = (t - 1.58) / 0.32;
+        this.strideBobY = -Math.sin(u * Math.PI) * 34 * sc;
+        this.x = Math.max(sb.left, Math.min(sb.right, this.x + this.facing * 260 * sc * dt));
+      } else if (t < 2.22) {
+        this._setSegmentFrame(4, 5, (t - 1.90) / 0.32, 'pounce');
         if (!this.pounceLanded) { this.pounceLanded = true; this.squashVel = 2.6; this.audio && this.audio.playLand(0.85); this._spawnDust(0.95); }
-      } else this._setFrame(5);
+      } else this._setKeyframe(5, 'pounce');
       this.vx = 0;
     } else if (this.state === 'sniff') {
       const t = this.stateTimer;
-      if (t < 0.55) this._setFrame(0);
-      else if (t < 1.55) { this._setFrame(1); if (!this.sniffPlayed) { this.sniffPlayed = true; this.audio && this.audio.playSniff(); } }
-      else if (t < 2.55) this._setFrame(2);
-      else this._setFrame(3);
+      if (t < 0.55) this._setSegmentFrame(0, 1, t / 0.55, 'sniff');
+      else if (t < 1.55) {
+        this._setSegmentFrame(1, 2, (t - 0.55) / 1.0, 'sniff');
+        if (!this.sniffPlayed) { this.sniffPlayed = true; this.audio && this.audio.playSniff(); }
+      } else if (t < 2.55) this._setSegmentFrame(2, 3, (t - 1.55) / 1.0, 'sniff');
+      else this._setKeyframe(3, 'sniff');
       this.vx = 0;
     } else if (this.state === 'belly') {
       const t = this.stateTimer;
-      if (t < 0.8) this._setFrame(0);
-      else if (t < 1.8) this._setFrame(1);
-      else if (t < this.stateDuration - 3.6) this._setFrame(2);
-      else this._setFrame(3);
+      if (t < 0.8) this._setSegmentFrame(0, 1, t / 0.8, 'belly');
+      else if (t < 1.8) this._setSegmentFrame(1, 2, (t - 0.8) / 1.0, 'belly');
+      else if (t < this.stateDuration - 3.6) this._setKeyframe(2, 'belly');
+      else this._setSegmentFrame(2, 3, Math.min(1, (t - (this.stateDuration - 3.6)) / 1.4), 'belly');
       this.vx = 0;
     } else if (this.state === 'stretch') {
       const t = this.stateTimer;
-      if (t < 0.48) this._setFrame(0);
-      else if (t < 0.95) this._setFrame(1);
-      else if (t < 1.85) this._setFrame(2);
-      else if (t < 2.95) this._setFrame(3);
-      else if (t < 3.65) this._setFrame(4);
-      else this._setFrame(5);
+      if (t < 0.48) this._setSegmentFrame(0, 1, t / 0.48, 'stretch');
+      else if (t < 0.95) this._setSegmentFrame(1, 2, (t - 0.48) / 0.47, 'stretch');
+      else if (t < 1.85) this._setSegmentFrame(2, 3, (t - 0.95) / 0.90, 'stretch');
+      else if (t < 2.95) this._setSegmentFrame(3, 4, (t - 1.85) / 1.10, 'stretch');
+      else if (t < 3.65) this._setSegmentFrame(4, 5, (t - 2.95) / 0.70, 'stretch');
+      else this._setKeyframe(5, 'stretch');
       this.vx = 0;
     } else if (this.state === 'groom') {
       const m = this.getAnimMeta('groom');
@@ -1306,15 +1365,35 @@ class CatEngine {
       this._setFrame(Math.min(m.frameCount - 1, Math.floor(this.animTime * m.fps)));
       this.vx = 0;
     } else if (this.state === 'pet') {
-      const f = petSeq[Math.floor(this.animTime * 0.62) % petSeq.length];
-      if (f !== this.frameIndex) { this._setFrame(f); this.squashVel = 0.48; }
+      const m = this.getAnimMeta('pet');
+      const petF = (m.interpFactor > 1) ? m.interpFactor : 1;
+      const baseN = m.baseFrameCount || 4;
+      const segF = this.animTime * 0.62;
+      const si = Math.floor(segF) % petSeq.length;
+      const frac = segF - Math.floor(segF);
+      let f;
+      if (petF > 1 && m.interpLoop) {
+        let k0 = petSeq[si];
+        let k1 = petSeq[(si + 1) % petSeq.length];
+        if (k0 === 0 && k1 === baseN - 1) k0 = baseN;
+        else if (k0 === baseN - 1 && k1 === 0) k1 = baseN;
+        const idx = Math.round((k0 + (k1 - k0) * frac) * petF) % m.frameCount;
+        f = (idx + m.frameCount) % m.frameCount;
+        const prevKey = Math.round(this.frameIndex / petF) % baseN;
+        const nextKey = Math.round(f / petF) % baseN;
+        if (nextKey !== prevKey) this.squashVel = 0.48;
+      } else {
+        f = petSeq[si];
+        if (f !== this.frameIndex) this.squashVel = 0.48;
+      }
+      this._setFrame(f);
       this.vx = 0;
       this.heartSpawnTimer -= dt;
       if (this.heartSpawnTimer <= 0) { this._spawnHeart(); this.heartSpawnTimer = 0.58 + Math.random() * 0.42; }
     } else if (this.state === 'play_tap') {
       const t = this.stateTimer;
       const d = this.tapDir;
-      this._setFrame(this.getAnimMeta('swat').frameCount >= 3 ? 2 : 0);
+      this._setKeyframe(2, 'swat');
       if (t < 0.14) {
         const u = t / 0.14;
         this.lungeX = -d * 5 * sc * Math.sin(u * Math.PI * 0.5);
@@ -1349,16 +1428,16 @@ class CatEngine {
       this.vx = 0;
     } else if (this.state === 'swat') {
       const t = this.stateTimer;
-      if (t < 0.42) { this._setFrame(0); this.lungeX = Math.sin(t * 50) * 1.2 * sc; if (!this.swatGrowled) { this.swatGrowled = true; this.audio && this.audio.playGrowl(); } }
-      else if (t < 0.82) { this._setFrame(1); this.lungeX = Math.sin(t * 62) * 1.6 * sc; if (!this.swatHissed) { this.swatHissed = true; this.audio && this.audio.playHiss(); } }
-      else if (t < 1.05) { this._setFrame(2); this.lungeX = 9.5 * sc * ((t - 0.82) / 0.23); this.bodyPitch = 0.045; }
+      if (t < 0.42) { this._setKeyframe(0, 'swat'); this.lungeX = Math.sin(t * 50) * 1.2 * sc; if (!this.swatGrowled) { this.swatGrowled = true; this.audio && this.audio.playGrowl(); } }
+      else if (t < 0.82) { this._setSegmentFrame(0, 1, Math.min(1, (t - 0.42) / 0.16), 'swat'); this.lungeX = Math.sin(t * 62) * 1.6 * sc; if (!this.swatHissed) { this.swatHissed = true; this.audio && this.audio.playHiss(); } }
+      else if (t < 1.05) { this._setSegmentFrame(1, 2, (t - 0.82) / 0.23, 'swat'); this.lungeX = 9.5 * sc * ((t - 0.82) / 0.23); this.bodyPitch = 0.045; }
       else if (t < 1.32) {
-        this._setFrame(3);
+        this._setSegmentFrame(2, 3, Math.min(1, (t - 1.05) / 0.10), 'swat');
         const p = Math.min(1, (t - 1.05) / 0.085);
         this.lungeX = (9.5 - 31 * p) * sc;
         this.bodyPitch = -0.055 * (1 - p * 0.5);
         if (!this.swatHit) { this.swatHit = true; this.shakeTime = 0.16; this.shakeAmp = 4.2 * sc; this.audio && this.audio.playSwat(); this._spawnSwatBurst(); }
-      } else { this._setFrame(0); this.lungeX *= Math.exp(-12 * dt); }
+      } else { this._setSegmentFrame(3, 0, Math.min(1, (t - 1.32) / 0.22), 'swat'); this.lungeX *= Math.exp(-12 * dt); }
       this.vx = 0;
     } else if (this.state === 'sit') {
       this.vx = 0;

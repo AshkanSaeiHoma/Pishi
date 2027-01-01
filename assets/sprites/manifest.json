@@ -23,7 +23,7 @@
     },
     "walk": {
       "file": "../assets/sprites/walk.webp",
-      "frameCount": 7,
+      "frameCount": 21,
       "cellWidth": 324,
       "cellHeight": 210,
       "anchorX": 180,
@@ -33,15 +33,19 @@
       "logicalAnchorX": 170.32,
       "logicalAnchorY": 189.25,
       "catBodyHeight": 176.0,
-      "fps": 7.8,
+      "fps": 23.4,
       "loop": true,
       "shadowWidth": 201.36,
       "rawMedianHeight": 186.0,
-      "workScale": 1.0
+      "workScale": 1.0,
+      "baseFrameCount": 7,
+      "baseFps": 7.8,
+      "interpFactor": 3,
+      "interpLoop": true
     },
     "run": {
       "file": "../assets/sprites/run.webp",
-      "frameCount": 6,
+      "frameCount": 18,
       "cellWidth": 435,
       "cellHeight": 273,
       "anchorX": 237,
@@ -51,11 +55,15 @@
       "logicalAnchorX": 190.96,
       "logicalAnchorY": 211.91,
       "catBodyHeight": 168.0,
-      "fps": 10.5,
+      "fps": 31.5,
       "loop": true,
       "shadowWidth": 220.7,
       "rawMedianHeight": 208.5,
-      "workScale": 1.0
+      "workScale": 1.0,
+      "baseFrameCount": 6,
+      "baseFps": 10.5,
+      "interpFactor": 3,
+      "interpLoop": true
     },
     "sit": {
       "file": "../assets/sprites/sit.webp",
@@ -77,7 +85,7 @@
     },
     "groom": {
       "file": "../assets/sprites/groom.webp",
-      "frameCount": 4,
+      "frameCount": 16,
       "cellWidth": 371,
       "cellHeight": 425,
       "anchorX": 164,
@@ -87,15 +95,19 @@
       "logicalAnchorX": 84.23,
       "logicalAnchorY": 213.14,
       "catBodyHeight": 208.0,
-      "fps": 2.2,
+      "fps": 8.8,
       "loop": true,
       "shadowWidth": 144.21,
       "rawMedianHeight": 405.0,
-      "workScale": 1.0
+      "workScale": 1.0,
+      "baseFrameCount": 4,
+      "baseFps": 2.2,
+      "interpFactor": 4,
+      "interpLoop": true
     },
     "yawn": {
       "file": "../assets/sprites/yawn.webp",
-      "frameCount": 4,
+      "frameCount": 13,
       "cellWidth": 338,
       "cellHeight": 445,
       "anchorX": 144,
@@ -105,11 +117,15 @@
       "logicalAnchorX": 71.31,
       "logicalAnchorY": 215.43,
       "catBodyHeight": 208.0,
-      "fps": 2.4,
+      "fps": 9.6,
       "loop": false,
       "shadowWidth": 125.99,
       "rawMedianHeight": 421.0,
-      "workScale": 0.998
+      "workScale": 0.998,
+      "baseFrameCount": 4,
+      "baseFps": 2.4,
+      "interpFactor": 4,
+      "interpLoop": false
     },
     "loaf": {
       "file": "../assets/sprites/loaf.webp",
@@ -149,7 +165,7 @@
     },
     "stretch": {
       "file": "../assets/sprites/stretch.webp",
-      "frameCount": 6,
+      "frameCount": 16,
       "cellWidth": 472,
       "cellHeight": 341,
       "anchorX": 237,
@@ -159,11 +175,15 @@
       "logicalAnchorX": 155.64,
       "logicalAnchorY": 217.37,
       "catBodyHeight": 176.0,
-      "fps": 1.55,
+      "fps": 4.65,
       "loop": false,
       "shadowWidth": 225.6,
       "rawMedianHeight": 268.0,
-      "workScale": 1.0
+      "workScale": 1.0,
+      "baseFrameCount": 6,
+      "baseFps": 1.55,
+      "interpFactor": 3,
+      "interpLoop": false
     },
     "sleep_curled": {
       "file": "../assets/sprites/sleep_curled.webp",
@@ -185,7 +205,7 @@
     },
     "pet": {
       "file": "../assets/sprites/pet.webp",
-      "frameCount": 4,
+      "frameCount": 16,
       "cellWidth": 383,
       "cellHeight": 452,
       "anchorX": 214,
@@ -195,15 +215,19 @@
       "logicalAnchorX": 105.98,
       "logicalAnchorY": 218.9,
       "catBodyHeight": 208.0,
-      "fps": 1.35,
+      "fps": 5.4,
       "loop": true,
       "shadowWidth": 143.82,
       "rawMedianHeight": 420.0,
-      "workScale": 1.0
+      "workScale": 1.0,
+      "baseFrameCount": 4,
+      "baseFps": 1.35,
+      "interpFactor": 4,
+      "interpLoop": true
     },
     "swat": {
       "file": "../assets/sprites/swat.webp",
-      "frameCount": 4,
+      "frameCount": 10,
       "cellWidth": 443,
       "cellHeight": 438,
       "anchorX": 275,
@@ -213,15 +237,19 @@
       "logicalAnchorX": 141.58,
       "logicalAnchorY": 220.36,
       "catBodyHeight": 208.0,
-      "fps": 3.0,
+      "fps": 9.0,
       "loop": false,
       "shadowWidth": 174.23,
       "rawMedianHeight": 404.0,
-      "workScale": 1.0
+      "workScale": 1.0,
+      "baseFrameCount": 4,
+      "baseFps": 3.0,
+      "interpFactor": 3,
+      "interpLoop": false
     },
     "sniff": {
       "file": "../assets/sprites/sniff.webp",
-      "frameCount": 4,
+      "frameCount": 13,
       "cellWidth": 529,
       "cellHeight": 299,
       "anchorX": 285,
@@ -231,15 +259,19 @@
       "logicalAnchorX": 192.16,
       "logicalAnchorY": 194.86,
       "catBodyHeight": 178.0,
-      "fps": 1.6,
+      "fps": 6.4,
       "loop": false,
       "shadowWidth": 247.1,
       "rawMedianHeight": 264.0,
-      "workScale": 1.0
+      "workScale": 1.0,
+      "baseFrameCount": 4,
+      "baseFps": 1.6,
+      "interpFactor": 4,
+      "interpLoop": false
     },
     "pounce": {
       "file": "../assets/sprites/pounce.webp",
-      "frameCount": 6,
+      "frameCount": 16,
       "cellWidth": 450,
       "cellHeight": 340,
       "anchorX": 239,
@@ -249,15 +281,19 @@
       "logicalAnchorX": 150.95,
       "logicalAnchorY": 208.42,
       "catBodyHeight": 180.0,
-      "fps": 3.0,
+      "fps": 9.0,
       "loop": false,
       "shadowWidth": 200.97,
       "rawMedianHeight": 285.0,
-      "workScale": 1.0
+      "workScale": 1.0,
+      "baseFrameCount": 6,
+      "baseFps": 3.0,
+      "interpFactor": 3,
+      "interpLoop": false
     },
     "belly": {
       "file": "../assets/sprites/belly.webp",
-      "frameCount": 4,
+      "frameCount": 10,
       "cellWidth": 491,
       "cellHeight": 261,
       "anchorX": 255,
@@ -267,11 +303,15 @@
       "logicalAnchorX": 162.95,
       "logicalAnchorY": 160.39,
       "catBodyHeight": 154.0,
-      "fps": 1.1,
+      "fps": 3.3,
       "loop": false,
       "shadowWidth": 270.87,
       "rawMedianHeight": 241.0,
-      "workScale": 1.0
+      "workScale": 1.0,
+      "baseFrameCount": 4,
+      "baseFps": 1.1,
+      "interpFactor": 3,
+      "interpLoop": false
     }
   }
 }
