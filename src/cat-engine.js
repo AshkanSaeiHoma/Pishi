@@ -81,6 +81,7 @@ class CatEngine {
     this.stateDuration = 14;
     this.animTime = 0;
     this.frameIndex = 0;
+    this.frameFloat = 0;
 
     // Interactive props & toys
     this.foodBowl = null;
@@ -652,6 +653,17 @@ class CatEngine {
 
   _setFrame(nextFrame) {
     this.frameIndex = nextFrame;
+    this.frameFloat = nextFrame;
+  }
+
+  _setFrameFloat(f, state = this.state) {
+    const m = this.getAnimMeta(state);
+    const maxF = Math.max(0, m.frameCount - 1);
+    const clamped = m.interpLoop
+      ? (((f % m.frameCount) + m.frameCount) % m.frameCount)
+      : Math.max(0, Math.min(maxF, f));
+    this.frameFloat = clamped;
+    this.frameIndex = Math.max(0, Math.min(maxF, Math.floor(clamped)));
   }
 
   getInterpFactor(state = this.state) {
@@ -666,16 +678,20 @@ class CatEngine {
   _setKeyframe(kf, state = this.state) {
     const m = this.getAnimMeta(state);
     const f = (m && m.interpFactor > 1) ? m.interpFactor : 1;
-    const idx = Math.round(kf * f);
+    const raw = kf * f;
+    const idx = Math.round(raw);
     this.frameIndex = Math.max(0, Math.min(m.frameCount - 1, idx));
+    this.frameFloat = this.frameIndex;
   }
 
   _setSegmentFrame(k0, k1, progress, state = this.state) {
     const m = this.getAnimMeta(state);
     const f = (m && m.interpFactor > 1) ? m.interpFactor : 1;
     const p = Math.max(0, Math.min(1, progress));
-    const idx = Math.round((k0 + (k1 - k0) * p) * f);
-    this.frameIndex = Math.max(0, Math.min(m.frameCount - 1, idx));
+    const maxF = Math.max(0, m.frameCount - 1);
+    const raw = Math.max(0, Math.min(maxF, (k0 + (k1 - k0) * p) * f));
+    this.frameFloat = raw;
+    this.frameIndex = Math.max(0, Math.min(maxF, Math.round(raw)));
   }
 
   _sampleCurve(arr, kf) {
@@ -698,6 +714,7 @@ class CatEngine {
       key,
       meta,
       frame,
+      frameFloat: Number.isFinite(this.frameFloat) ? Math.min(meta.frameCount - 0.001, Math.max(0, this.frameFloat)) : frame,
       keyFrame: frame / factor,
       facing: isProfile ? this.visualFacing : 1,
     };
@@ -759,6 +776,7 @@ class CatEngine {
     this.stateTimer = 0;
     this.animTime = 0;
     this.frameIndex = 0;
+    this.frameFloat = 0;
     this.strideBobY = 0;
     this.bodyPitch = 0;
     this.wiggleX = 0;
@@ -1203,10 +1221,13 @@ class CatEngine {
       const walkF = (m.interpFactor > 1) ? m.interpFactor : 1;
       const walkFps = m.fps * Math.max(0.72, Math.min(1.15, this.speedFactor * this.walkSpeedScale));
       const useInterpLoop = walkF > 1 && Boolean(m.interpLoop);
-      const fIdx = useInterpLoop
-        ? (Math.floor(this.animTime * walkFps) % m.frameCount)
-        : walkSeq[Math.floor(this.animTime * walkFps) % walkSeq.length];
-      this._setFrame(fIdx);
+      if (useInterpLoop) {
+        const rawF = (this.animTime * walkFps) % m.frameCount;
+        this._setFrameFloat(rawF, 'walk');
+      } else {
+        this._setFrame(walkSeq[Math.floor(this.animTime * walkFps) % walkSeq.length]);
+      }
+      const fIdx = this.frameIndex;
       const strideCurves = this.constants.WALK_STRIDE_SPEED || [1, 1, 1, 1, 1, 1, 1];
       const kf = fIdx / walkF;
       const strideMul = useInterpLoop ? this._sampleCurve(strideCurves, kf) : (strideCurves[fIdx % strideCurves.length] ?? 1.0);
@@ -1267,7 +1288,8 @@ class CatEngine {
       } else {
         const phaseF = (this.animTime * m.fps) % m.frameCount;
         const rIdx = Math.floor(phaseF);
-        this._setFrame(rIdx);
+        if (runF > 1 && m.interpLoop) this._setFrameFloat(phaseF, 'run');
+        else this._setFrame(rIdx);
         const kf = phaseF / runF;
         const runCurves = this.constants.RUN_STRIDE_SPEED || [0.85, 1.0, 1.32, 1.0, 0.85, 0.98];
         const leapBoost = runF > 1 ? this._sampleCurve(runCurves, kf) : (runCurves[rIdx % runCurves.length] ?? 1.0);
@@ -1358,11 +1380,15 @@ class CatEngine {
       this.vx = 0;
     } else if (this.state === 'groom') {
       const m = this.getAnimMeta('groom');
-      this._setFrame(Math.floor(this.animTime * m.fps) % m.frameCount);
+      const gf = (this.animTime * m.fps) % m.frameCount;
+      if (m.interpFactor > 1 && m.interpLoop) this._setFrameFloat(gf, 'groom');
+      else this._setFrame(Math.floor(gf));
       this.vx = 0;
     } else if (this.state === 'yawn') {
       const m = this.getAnimMeta('yawn');
-      this._setFrame(Math.min(m.frameCount - 1, Math.floor(this.animTime * m.fps)));
+      const yf = Math.min(m.frameCount - 1, this.animTime * m.fps);
+      if (m.interpFactor > 1) this._setFrameFloat(yf, 'yawn');
+      else this._setFrame(Math.floor(yf));
       this.vx = 0;
     } else if (this.state === 'pet') {
       const m = this.getAnimMeta('pet');
@@ -1371,22 +1397,21 @@ class CatEngine {
       const segF = this.animTime * 0.62;
       const si = Math.floor(segF) % petSeq.length;
       const frac = segF - Math.floor(segF);
-      let f;
       if (petF > 1 && m.interpLoop) {
         let k0 = petSeq[si];
         let k1 = petSeq[(si + 1) % petSeq.length];
         if (k0 === 0 && k1 === baseN - 1) k0 = baseN;
         else if (k0 === baseN - 1 && k1 === 0) k1 = baseN;
-        const idx = Math.round((k0 + (k1 - k0) * frac) * petF) % m.frameCount;
-        f = (idx + m.frameCount) % m.frameCount;
+        const raw = (((k0 + (k1 - k0) * frac) * petF) % m.frameCount + m.frameCount) % m.frameCount;
         const prevKey = Math.round(this.frameIndex / petF) % baseN;
-        const nextKey = Math.round(f / petF) % baseN;
+        this._setFrameFloat(raw, 'pet');
+        const nextKey = Math.round(this.frameIndex / petF) % baseN;
         if (nextKey !== prevKey) this.squashVel = 0.48;
       } else {
-        f = petSeq[si];
+        const f = petSeq[si];
         if (f !== this.frameIndex) this.squashVel = 0.48;
+        this._setFrame(f);
       }
-      this._setFrame(f);
       this.vx = 0;
       this.heartSpawnTimer -= dt;
       if (this.heartSpawnTimer <= 0) { this._spawnHeart(); this.heartSpawnTimer = 0.58 + Math.random() * 0.42; }

@@ -94,6 +94,9 @@
       targetHeadYaw: 0,
       targetHeadPitch: 0,
       ripples: [],
+      rig: ((typeof window !== 'undefined' ? window : globalThis).CatEngineModules || {}).skeletonRig
+        ? (typeof window !== 'undefined' ? window : globalThis).CatEngineModules.skeletonRig.createRigState()
+        : null,
     };
   }
 
@@ -205,6 +208,11 @@
 
     // Update live secondary VFX motion (independent tail whip, ear flicks, head look-at, fur ripples!)
     stepSecondaryMotion(sb, engine, safeDt);
+    // Update true 14-DOF multi-bone articulated feline physics rig (Verlet tail chain, airplane ears,
+    // gyro head stabilization, belly/cheek soft-tissue jiggle, 4-leg dangling/kicking, transitions!)
+    if (engine.mods && engine.mods.skeletonRig) {
+      engine.mods.skeletonRig.stepRig(engine, safeDt);
+    }
 
     // Purr micro-tremor envelope
     const bellyKf = engine.getKeyframeFloat ? engine.getKeyframeFloat('belly') : engine.frameIndex;

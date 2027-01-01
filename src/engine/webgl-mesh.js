@@ -1,10 +1,15 @@
-// Hardware-Accelerated WebGL2 2.5D Deformable Mesh Renderer for Photorealistic Cat Sprites
-// Replaces stair-stepped Canvas 2D strip slicing with a seamless 26x30 triangulated mesh (1,560 tris):
-// - Zero strip seams on extreme grab-dangles, skids, jumps, and ledge-scrambles
-// - Independent secondary motion: live waving tail, left/right ear twitches, 2.5D head look-at tilt
-// - Squishy plush cursor-brushing & poking Gaussian ripples (fur/flesh dims & rebounds!)
-// - Dual-texture premultiplied GPU optical crossfade between frames (turns 7fps sprites silky smooth!)
-// - Subtle dynamic rim light sheen & grounded contact AO tint matching the desktop
+// Hardware-Accelerated WebGL2 32x36 Articulated Rig Renderer (Live2D/Spine2D-style)
+// Features:
+// - Seamless 32x36 triangulated mesh (2,304 tris) driven by auto-detected landmarks (rig.json)
+// - True 4-segment hierarchical FK/Verlet tail skinning following exact per-frame tail centerline
+// - True articulated ear-pinna hinge rotations + mood-driven "airplane ears" flattening
+// - True head-neck ball joint with gyro horizon stabilization & 2.5D face depth parallax
+// - True 4-separated-limb dangling & diagonal paddling on picked/falling poses
+// - Chubby British Shorthair soft-tissue belly pouch & cheek jiggle springs
+// - Grounded weight-shift sway + diaphragm-to-chest asymmetric breathing + muscular transition dip
+// - Live projected ground silhouette cast shadow (uses the ACTUAL deformed mesh & tail!)
+// - Subtle live wet-eye specular cornea catchlight glints (strictly on open-eye frames)
+// - Continuous sub-frame fractional optical crossfade (locked 60 FPS fluidity on RIFE strips)
 
 (function initWebGLMeshModule(root, factory) {
   const api = factory();
@@ -14,68 +19,75 @@
     module.exports = api;
   }
 })(typeof window !== 'undefined' ? window : globalThis, () => {
-  const GRID_X = 26;
-  const GRID_Y = 30;
+  const GRID_X = 32;
+  const GRID_Y = 36;
 
-  // Calibrated anatomical UV zones on the actual photorealistic British Shorthair WebP sprites
-  // (u=0 left, u=1 right in unflipped sprite coords where side-profile faces RIGHT; v=0 top, v=1 paws)
+  // Fallback anatomical zones if rig.json is still loading or absent
   const SIDE_ZONES = {
     mode: 'side',
-    tailBaseU: 0.27, tailBaseV: 0.45, tailTipU: 0.03, tailTipV: 0.68, tailRadius: 0.22,
-    headU: 0.84, headV: 0.29, headRadius: 0.25,
-    ears: [{ u: 0.78, v: 0.11, r: 0.10, side: 1 }],
-    bellyU: 0.50, bellyV: 0.58,
+    head: { u: 0.84, v: 0.28, ru: 0.18, rv: 0.28, neckU: 0.72, neckV: 0.42 },
+    ears: [{ side: 1, baseU: 0.80, baseV: 0.16, tipU: 0.78, tipV: 0.05, r: 0.125 }],
+    eyes: [],
+    tail: [[0.26, 0.45], [0.20, 0.52], [0.14, 0.60], [0.08, 0.65], [0.03, 0.68]],
+    tailRadius: 0.11,
+    belly: { u: 0.50, v: 0.58, r: 0.22 },
+    legs: null,
   };
   const UPRIGHT_ZONES = {
     mode: 'upright',
-    tailBaseU: 0.68, tailBaseV: 0.82, tailTipU: 0.90, tailTipV: 0.90, tailRadius: 0.20,
-    headU: 0.36, headV: 0.24, headRadius: 0.26,
+    head: { u: 0.30, v: 0.24, ru: 0.28, rv: 0.22, neckU: 0.35, neckV: 0.38 },
     ears: [
-      { u: 0.15, v: 0.10, r: 0.12, side: -1 },
-      { u: 0.51, v: 0.10, r: 0.12, side: 1 },
+      { side: -1, baseU: 0.14, baseV: 0.16, tipU: 0.09, tipV: 0.05, r: 0.135 },
+      { side: 1, baseU: 0.44, baseV: 0.16, tipU: 0.49, tipV: 0.05, r: 0.135 },
     ],
-    bellyU: 0.48, bellyV: 0.60,
+    eyes: [],
+    tail: [[0.64, 0.85], [0.74, 0.87], [0.84, 0.86], [0.91, 0.84], [0.95, 0.80]],
+    tailRadius: 0.14,
+    belly: { u: 0.48, v: 0.62, r: 0.26 },
+    legs: null,
   };
   const PICKED_ZONES = {
     mode: 'picked',
-    tailBaseU: 0.62, tailBaseV: 0.62, tailTipU: 0.50, tailTipV: 0.92, tailRadius: 0.18,
-    headU: 0.34, headV: 0.23, headRadius: 0.26,
+    head: { u: 0.28, v: 0.23, ru: 0.28, rv: 0.21, neckU: 0.33, neckV: 0.38 },
     ears: [
-      { u: 0.13, v: 0.09, r: 0.12, side: -1 },
-      { u: 0.52, v: 0.09, r: 0.12, side: 1 },
+      { side: -1, baseU: 0.14, baseV: 0.15, tipU: 0.09, tipV: 0.04, r: 0.135 },
+      { side: 1, baseU: 0.44, baseV: 0.15, tipU: 0.49, tipV: 0.04, r: 0.135 },
     ],
-    bellyU: 0.54, bellyV: 0.54,
+    eyes: [],
+    tail: [[0.62, 0.66], [0.58, 0.74], [0.53, 0.82], [0.48, 0.89], [0.43, 0.94]],
+    tailRadius: 0.14,
+    belly: { u: 0.56, v: 0.50, r: 0.24 },
+    legs: {
+      FL: { hipU: 0.18, hipV: 0.46, pawU: 0.13, pawV: 0.78, r: 0.14 },
+      FR: { hipU: 0.44, hipV: 0.48, pawU: 0.43, pawV: 0.75, r: 0.14 },
+      HL: { hipU: 0.36, hipV: 0.66, pawU: 0.26, pawV: 0.87, r: 0.14 },
+      HR: { hipU: 0.83, hipV: 0.66, pawU: 0.86, pawV: 0.94, r: 0.15 },
+    },
   };
   const LOW_ZONES = {
     mode: 'low',
-    tailBaseU: 0.24, tailBaseV: 0.65, tailTipU: 0.08, tailTipV: 0.76, tailRadius: 0.16,
-    headU: 0.66, headV: 0.38, headRadius: 0.22,
-    ears: [{ u: 0.60, v: 0.16, r: 0.11, side: 1 }],
-    bellyU: 0.46, bellyV: 0.58,
+    head: { u: 0.30, v: 0.38, ru: 0.22, rv: 0.26, neckU: 0.38, neckV: 0.46 },
+    ears: [
+      { side: -1, baseU: 0.14, baseV: 0.24, tipU: 0.10, tipV: 0.12, r: 0.12 },
+      { side: 1, baseU: 0.46, baseV: 0.24, tipU: 0.50, tipV: 0.12, r: 0.12 },
+    ],
+    eyes: [],
+    tail: [[0.86, 0.68], [0.90, 0.76], [0.92, 0.84], [0.90, 0.90], [0.85, 0.93]],
+    tailRadius: 0.12,
+    belly: { u: 0.52, v: 0.56, r: 0.26 },
+    legs: null,
   };
 
-  const POSTURE_ZONES = {
-    idle: SIDE_ZONES,
-    walk: SIDE_ZONES,
-    run: SIDE_ZONES,
-    sniff: SIDE_ZONES,
-    eat: SIDE_ZONES,
-    stretch: SIDE_ZONES,
-    pounce: SIDE_ZONES,
-    sit: UPRIGHT_ZONES,
-    groom: UPRIGHT_ZONES,
-    yawn: UPRIGHT_ZONES,
-    pet: UPRIGHT_ZONES,
-    swat: UPRIGHT_ZONES,
-    play_tap: UPRIGHT_ZONES,
-    picked: PICKED_ZONES,
-    loaf: LOW_ZONES,
-    sleep_curled: LOW_ZONES,
-    belly: LOW_ZONES,
+  const POSTURE_DEFAULTS = {
+    idle: SIDE_ZONES, walk: SIDE_ZONES, run: SIDE_ZONES, sniff: SIDE_ZONES,
+    eat: SIDE_ZONES, stretch: SIDE_ZONES, pounce: SIDE_ZONES,
+    sit: UPRIGHT_ZONES, groom: UPRIGHT_ZONES, yawn: UPRIGHT_ZONES,
+    pet: UPRIGHT_ZONES, swat: UPRIGHT_ZONES, play_tap: UPRIGHT_ZONES,
+    picked: PICKED_ZONES, loaf: LOW_ZONES, sleep_curled: LOW_ZONES, belly: LOW_ZONES,
   };
 
   function getZones(key) {
-    return POSTURE_ZONES[key] || SIDE_ZONES;
+    return POSTURE_DEFAULTS[key] || SIDE_ZONES;
   }
 
   function clamp(v, lo, hi) {
@@ -85,6 +97,23 @@
   function smoothstep(edge0, edge1, x) {
     const t = clamp((x - edge0) / Math.max(1e-5, edge1 - edge0), 0, 1);
     return t * t * (3 - 2 * t);
+  }
+
+  function lerp(a, b, t) {
+    return a + (b - a) * t;
+  }
+
+  // Distance from point (px, py) to segment (ax, ay)->(bx, by), plus parameter t in [0, 1]
+  function segDist(px, py, ax, ay, bx, by) {
+    const vx = bx - ax;
+    const vy = by - ay;
+    const wx = px - ax;
+    const wy = py - ay;
+    const c2 = vx * vx + vy * vy;
+    const t = c2 > 1e-6 ? clamp((wx * vx + wy * vy) / c2, 0, 1) : 0;
+    const qx = ax + vx * t;
+    const qy = ay + vy * t;
+    return { dist: Math.hypot(px - qx, py - qy), t, qx, qy };
   }
 
   const VS_SRC = `#version 300 es
@@ -98,7 +127,6 @@
   out float v_depth;
   out float v_local_v;
   void main() {
-    // True subtle 2.5D perspective foreshortening anchored strictly at cat paws/pivot!
     float persp = 1.0 + a_depth * 0.085;
     vec2 p = u_pivot_px + (a_pos - u_pivot_px) * persp;
     vec2 clip = (p / u_viewport) * 2.0 - 1.0;
@@ -116,19 +144,38 @@
   in float v_local_v;
   uniform sampler2D u_tex_cur;
   uniform sampler2D u_tex_prev;
-  uniform vec4 u_uv_cur;   // x=u0, y=v0, z=uSpan, w=vSpan
+  uniform vec4 u_uv_cur;
   uniform vec4 u_uv_prev;
-  uniform float u_blend;   // 1.0 = full cur, 0.0..1.0 = crossfade from prev
+  uniform float u_blend;
   uniform float u_rim_boost;
   uniform float u_purr_glow;
   uniform vec2 u_light_dir;
   uniform float u_dimple_flash;
   uniform vec2 u_dimple_uv;
+  // Live wet-eye cornea specular catchlight uniforms (up to 2 verified open eyes)
+  uniform float u_eye_count;
+  uniform vec4 u_eye0; // x=u, y=v, z=ru, w=rv
+  uniform vec4 u_eye1;
+  uniform vec2 u_glint_off;
+  uniform float u_glint_alpha;
   out vec4 fragColor;
 
   vec4 samplePremul(sampler2D tex, vec2 uv) {
     vec4 c = texture(tex, uv);
     return vec4(c.rgb * c.a, c.a);
+  }
+
+  float eyeSpec(vec2 uv, vec4 eye) {
+    vec2 r = max(vec2(0.004), eye.zw);
+    vec2 gPos = eye.xy + u_glint_off * r * 0.95;
+    float d = length((uv - gPos) / (r * 0.34));
+    float dotHi = exp(-d * d * 3.8);
+    // Subtle lower-opposite wet crescent bounce inside iris
+    vec2 bPos = eye.xy - u_glint_off * r * 0.65;
+    float db = length((uv - bPos) / (r * 0.42));
+    float bounce = exp(-db * db * 3.2) * 0.25;
+    float inIris = 1.0 - smoothstep(0.75, 1.05, length((uv - eye.xy) / r));
+    return (dotHi + bounce) * inIris;
   }
 
   void main() {
@@ -140,7 +187,6 @@
       vec2 uvP = u_uv_prev.xy + v_uv * u_uv_prev.zw;
       vec4 cPrev = samplePremul(u_tex_prev, uvP);
       col = mix(cPrev, cCur, u_blend);
-      // Keep interior pixels crisp and solid (zero opacity dip during blink/walk crossfade!)
       float maxA = max(cPrev.a, cCur.a);
       if (maxA > 0.92 && col.a > 0.72) {
         col.rgb /= max(col.a, 0.001);
@@ -150,36 +196,84 @@
     }
 
     if (col.a < 0.015) discard;
-
-    // Un-premultiply for physically pleasant composited shading
     vec3 rgb = col.rgb / max(col.a, 0.001);
 
-    // Subtle 2.5D velvet sheen + top-edge key highlight + soft paw grounding AO
-    float topSheen = (1.0 - smoothstep(0.0, 0.55, v_local_v)) * (0.025 + u_rim_boost * 0.035);
-    float pawAO = mix(0.91, 1.0, smoothstep(0.76, 0.98, v_local_v));
-    float depthShade = 1.0 + v_depth * 0.08;
+    // Subtle 2.5D velvet sheen + paw grounding AO + depth relief
+    float topSheen = (1.0 - smoothstep(0.0, 0.55, v_local_v)) * (0.025 + u_rim_boost * 0.036);
+    float pawAO = mix(0.90, 1.0, smoothstep(0.75, 0.98, v_local_v));
+    float depthShade = 1.0 + v_depth * 0.095;
 
-    // Subtle plush backlight edge sheen using alpha gradient
     vec2 eps = vec2(u_uv_cur.z * 0.009, u_uv_cur.w * 0.009);
     float aUp = texture(u_tex_cur, clamp(uvC - vec2(0.0, eps.y), 0.0, 1.0)).a;
     float aLight = texture(u_tex_cur, clamp(uvC - u_light_dir * eps, 0.0, 1.0)).a;
     float edgeRim = clamp((col.a - min(aUp, aLight)) * 1.4, 0.0, 1.0) * (1.0 - smoothstep(0.65, 0.95, v_local_v));
 
-    rgb = rgb * pawAO * depthShade + vec3(0.95, 0.93, 0.90) * (topSheen * 0.55 + edgeRim * 0.085);
+    rgb = rgb * pawAO * depthShade + vec3(0.96, 0.94, 0.90) * (topSheen * 0.55 + edgeRim * 0.09);
 
-    // Warm velvety micro-sheen where cursor pets/brushes the fur!
+    // Live glossy wet-eye cornea catchlight glint (strictly inside verified amber irises!)
+    if (u_eye_count > 0.5 && u_glint_alpha > 0.01) {
+      float spec = eyeSpec(v_uv, u_eye0);
+      if (u_eye_count > 1.5) spec = max(spec, eyeSpec(v_uv, u_eye1));
+      // Modulate so glint only gleams on bright amber iris/cornea pixels, never fur!
+      float amberMask = smoothstep(0.06, 0.24, rgb.r - rgb.b);
+      rgb += vec3(1.0, 0.98, 0.92) * (spec * u_glint_alpha * amberMask * 0.62);
+    }
+
     if (u_dimple_flash > 0.01) {
       float d = length((v_uv - u_dimple_uv) * vec2(1.0, 1.15));
       float glow = (1.0 - smoothstep(0.0, 0.22, d)) * u_dimple_flash * 0.065;
       rgb += vec3(0.98, 0.92, 0.86) * glow;
     }
 
-    // Subtle warm cozy lift while purring
     if (u_purr_glow > 0.01) {
-      rgb *= (1.0 + u_purr_glow * 0.025);
+      rgb *= (1.0 + u_purr_glow * 0.028);
     }
 
     fragColor = vec4(clamp(rgb, 0.0, 1.0) * col.a, col.a);
+  }`;
+
+  // Projected real-silhouette ground shadow shader (uses the ACTUAL deformed live cat mesh!)
+  const VS_SIL_SHADOW_SRC = `#version 300 es
+  precision highp float;
+  layout(location = 0) in vec2 a_pos;
+  layout(location = 1) in vec2 a_uv;
+  uniform vec2 u_viewport;
+  uniform float u_ground_y;
+  uniform float u_skew_x;
+  uniform float u_flatten_y;
+  out vec2 v_uv;
+  out float v_height;
+  void main() {
+    float h = max(0.0, u_ground_y - a_pos.y);
+    vec2 p = vec2(a_pos.x + h * u_skew_x, u_ground_y - h * u_flatten_y);
+    vec2 clip = (p / u_viewport) * 2.0 - 1.0;
+    clip.y = -clip.y;
+    gl_Position = vec4(clip, 0.6, 1.0);
+    v_uv = a_uv;
+    v_height = h;
+  }`;
+
+  const FS_SIL_SHADOW_SRC = `#version 300 es
+  precision highp float;
+  in vec2 v_uv;
+  in float v_height;
+  uniform sampler2D u_tex_cur;
+  uniform vec4 u_uv_cur;
+  uniform float u_alpha;
+  out vec4 fragColor;
+  void main() {
+    vec2 uvC = u_uv_cur.xy + v_uv * u_uv_cur.zw;
+    // Soft penumbra blur widened gently as cat parts rise higher off the taskbar!
+    vec2 spread = vec2(u_uv_cur.z, u_uv_cur.w) * (0.012 + clamp(v_height * 0.00018, 0.0, 0.032));
+    float a = texture(u_tex_cur, uvC).a * 0.34;
+    a += texture(u_tex_cur, clamp(uvC + vec2(spread.x, 0.0), 0.0, 1.0)).a * 0.165;
+    a += texture(u_tex_cur, clamp(uvC - vec2(spread.x, 0.0), 0.0, 1.0)).a * 0.165;
+    a += texture(u_tex_cur, clamp(uvC + vec2(0.0, spread.y), 0.0, 1.0)).a * 0.165;
+    a += texture(u_tex_cur, clamp(uvC - vec2(0.0, spread.y), 0.0, 1.0)).a * 0.165;
+    float falloff = exp(-v_height * 0.0052);
+    float outA = a * falloff * u_alpha;
+    if (outA < 0.006) discard;
+    fragColor = vec4(0.025 * outA, 0.038 * outA, 0.068 * outA, outA);
   }`;
 
   const FS_SHADOW_SRC = `#version 300 es
@@ -247,8 +341,33 @@
       lightDir: gl.getUniformLocation(prog, 'u_light_dir'),
       dimpleFlash: gl.getUniformLocation(prog, 'u_dimple_flash'),
       dimpleUv: gl.getUniformLocation(prog, 'u_dimple_uv'),
+      eyeCount: gl.getUniformLocation(prog, 'u_eye_count'),
+      eye0: gl.getUniformLocation(prog, 'u_eye0'),
+      eye1: gl.getUniformLocation(prog, 'u_eye1'),
+      glintOff: gl.getUniformLocation(prog, 'u_glint_off'),
+      glintAlpha: gl.getUniformLocation(prog, 'u_glint_alpha'),
     };
 
+    // Projected silhouette cast-shadow shader program
+    const silVs = compileShader(gl, gl.VERTEX_SHADER, VS_SIL_SHADOW_SRC);
+    const silFs = compileShader(gl, gl.FRAGMENT_SHADER, FS_SIL_SHADOW_SRC);
+    const silProg = (silVs && silFs) ? gl.createProgram() : null;
+    if (silProg) {
+      gl.attachShader(silProg, silVs);
+      gl.attachShader(silProg, silFs);
+      gl.linkProgram(silProg);
+    }
+    const silUniforms = silProg ? {
+      viewport: gl.getUniformLocation(silProg, 'u_viewport'),
+      groundY: gl.getUniformLocation(silProg, 'u_ground_y'),
+      skewX: gl.getUniformLocation(silProg, 'u_skew_x'),
+      flattenY: gl.getUniformLocation(silProg, 'u_flatten_y'),
+      texCur: gl.getUniformLocation(silProg, 'u_tex_cur'),
+      uvCur: gl.getUniformLocation(silProg, 'u_uv_cur'),
+      alpha: gl.getUniformLocation(silProg, 'u_alpha'),
+    } : null;
+
+    // Soft contact AO oval shadow program
     const shVs = compileShader(gl, gl.VERTEX_SHADER, `#version 300 es
       precision highp float;
       layout(location = 0) in vec2 a_pos;
@@ -341,10 +460,10 @@
     const idxBuf = gl.createBuffer();
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, idxBuf);
     gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.STATIC_DRAW);
-
     gl.bindVertexArray(null);
 
     const textures = {};
+    let rigData = null;
     let viewW = 1920;
     let viewH = 1080;
     let dpr = 1;
@@ -354,9 +473,66 @@
       prevMeta: null,
       curKey: null,
       curFrame: 0,
+      curMeta: null,
       elapsed: 1.0,
       duration: 0.085,
     };
+
+    function setRigData(data) {
+      rigData = data && data.animations ? data : null;
+    }
+
+    function sampleRigFrame(key, frameFloat, meta) {
+      const fallback = getZones(key);
+      const anim = rigData && rigData.animations && rigData.animations[key];
+      if (!anim || !Array.isArray(anim.frames) || anim.frames.length === 0) return fallback;
+      const n = anim.frames.length;
+      const isLoop = Boolean(meta && meta.loop);
+      const f = clamp(Number.isFinite(frameFloat) ? frameFloat : 0, 0, isLoop ? n : n - 1);
+      const i0 = Math.floor(f) % n;
+      const i1 = isLoop ? (i0 + 1) % n : Math.min(n - 1, i0 + 1);
+      const t = f - Math.floor(f);
+      const a = anim.frames[i0];
+      const b = anim.frames[i1];
+      if (!a || !b || t < 0.001 || i0 === i1) {
+        return Object.assign({ mode: anim.mode }, a || fallback);
+      }
+      const nearest = t < 0.5 ? a : b;
+      const tail = (a.tail && b.tail && a.tail.length === b.tail.length)
+        ? a.tail.map((pt, idx) => [lerp(pt[0], b.tail[idx][0], t), lerp(pt[1], b.tail[idx][1], t)])
+        : (a.tail || fallback.tail);
+      const ears = (a.ears && b.ears && a.ears.length === b.ears.length)
+        ? a.ears.map((e, idx) => ({
+            side: e.side,
+            baseU: lerp(e.baseU, b.ears[idx].baseU, t),
+            baseV: lerp(e.baseV, b.ears[idx].baseV, t),
+            tipU: lerp(e.tipU, b.ears[idx].tipU, t),
+            tipV: lerp(e.tipV, b.ears[idx].tipV, t),
+            r: lerp(e.r, b.ears[idx].r, t),
+          }))
+        : (a.ears || fallback.ears);
+      return {
+        mode: anim.mode,
+        head: {
+          u: lerp(a.head.u, b.head.u, t),
+          v: lerp(a.head.v, b.head.v, t),
+          ru: lerp(a.head.ru, b.head.ru, t),
+          rv: lerp(a.head.rv, b.head.rv, t),
+          neckU: lerp(a.head.neckU, b.head.neckU, t),
+          neckV: lerp(a.head.neckV, b.head.neckV, t),
+        },
+        ears,
+        eyes: nearest.eyes || [],
+        tail,
+        tailRadius: lerp(a.tailRadius || 0.11, b.tailRadius || 0.11, t),
+        belly: {
+          u: lerp(a.belly.u, b.belly.u, t),
+          v: lerp(a.belly.v, b.belly.v, t),
+          r: lerp(a.belly.r, b.belly.r, t),
+        },
+        legs: a.legs || null,
+      };
+    }
 
     function uploadTexture(key, img) {
       if (!img) return null;
@@ -415,9 +591,11 @@
       key,
       meta,
       frame,
+      frameFloat,
       facing,
       posX,
       posY,
+      shadowGroundY,
       anchorX,
       anchorY,
       extraLiftY,
@@ -435,41 +613,66 @@
       const texCur = textures[key];
       if (!texCur) return false;
 
-      // Smooth GPU optical crossfade tracking
-      if (crossfade.curKey !== key || crossfade.curFrame !== frame) {
-        crossfade.prevKey = crossfade.curKey || key;
-        crossfade.prevFrame = crossfade.curKey ? crossfade.curFrame : frame;
-        crossfade.prevMeta = crossfade.curKey ? (crossfade.curMeta || meta) : meta;
-        crossfade.curKey = key;
-        crossfade.curFrame = frame;
-        crossfade.curMeta = meta;
-        const isInterp = meta && meta.interpFactor > 1;
-        if (crossfade.prevKey === key && key === 'walk') {
-          crossfade.duration = isInterp ? 0.028 : 0.088;
-        } else if (crossfade.prevKey === key && key === 'run') {
-          crossfade.duration = isInterp ? 0.022 : 0.068;
-        } else if (crossfade.prevKey === key && key === 'sit') {
-          crossfade.duration = 0.042;
-        } else if (crossfade.prevKey === key) {
-          crossfade.duration = isInterp ? 0.042 : 0.115;
-        } else {
-          // Cross-posture transition (e.g. idle -> walk or sit -> loaf)
-          crossfade.duration = 0.095;
-        }
-        crossfade.elapsed = 0.0;
-      } else {
-        crossfade.elapsed = Math.min(crossfade.duration + 0.1, crossfade.elapsed + (simDt || 0.016));
-      }
+      // Determine continuous sub-frame dual-texture blend vs cross-posture fade!
+      const useSubFrame = (
+        crossfade.curKey === key &&
+        meta.frameCount > 1 &&
+        Number.isFinite(frameFloat) &&
+        !['sit', 'loaf'].includes(key) &&
+        meta.interpFactor > 1
+      );
 
-      const canCrossfade = crossfade.prevKey === key && textures[crossfade.prevKey] && crossfade.elapsed < crossfade.duration;
-      const blendT = canCrossfade
-        ? smoothstep(0.0, 1.0, clamp(crossfade.elapsed / Math.max(0.02, crossfade.duration), 0, 1))
-        : 1.0;
+      let frameA = frame;
+      let frameB = frame;
+      let texPrev = texCur;
+      let prevMeta = meta;
+      let blendT = 1.0;
+
+      if (useSubFrame) {
+        const n = meta.frameCount;
+        const wrapped = meta.interpLoop ? (((frameFloat % n) + n) % n) : clamp(frameFloat, 0, n - 1);
+        frameB = Math.floor(wrapped) % n;
+        const nextF = meta.interpLoop ? (frameB + 1) % n : Math.min(n - 1, frameB + 1);
+        const frac = wrapped - Math.floor(wrapped);
+        frameA = frameB;
+        frameB = nextF;
+        blendT = smoothstep(0.0, 1.0, frac);
+        crossfade.curFrame = frame;
+        crossfade.elapsed = crossfade.duration + 0.1;
+      } else {
+        if (crossfade.curKey !== key || crossfade.curFrame !== frame) {
+          crossfade.prevKey = crossfade.curKey || key;
+          crossfade.prevFrame = crossfade.curKey ? crossfade.curFrame : frame;
+          crossfade.prevMeta = crossfade.curKey ? (crossfade.curMeta || meta) : meta;
+          crossfade.curKey = key;
+          crossfade.curFrame = frame;
+          crossfade.curMeta = meta;
+          const isInterp = meta && meta.interpFactor > 1;
+          if (crossfade.prevKey === key && key === 'walk') crossfade.duration = isInterp ? 0.028 : 0.088;
+          else if (crossfade.prevKey === key && key === 'run') crossfade.duration = isInterp ? 0.022 : 0.068;
+          else if (crossfade.prevKey === key && key === 'sit') crossfade.duration = 0.042;
+          else if (crossfade.prevKey === key) crossfade.duration = isInterp ? 0.042 : 0.115;
+          else crossfade.duration = 0.095;
+          crossfade.elapsed = 0.0;
+        } else {
+          crossfade.elapsed = Math.min(crossfade.duration + 0.1, crossfade.elapsed + (simDt || 0.016));
+        }
+        const canCross = crossfade.prevKey && textures[crossfade.prevKey] && crossfade.prevKey === key && crossfade.elapsed < crossfade.duration;
+        if (canCross) {
+          texPrev = textures[crossfade.prevKey];
+          prevMeta = crossfade.prevMeta || meta;
+          frameA = crossfade.prevFrame;
+          frameB = frame;
+          blendT = smoothstep(0.0, 1.0, clamp(crossfade.elapsed / Math.max(0.02, crossfade.duration), 0, 1));
+        }
+      }
 
       const sb = engine.softBody;
       const sbMod = engine.mods && engine.mods.softBody;
+      const rig = sb && sb.rig ? sb.rig : null;
       const prof = sbMod ? sbMod.getPostureProfile(key) : { breathCenterV: 0.56, breathSpreadV: 0.21, breathAmpX: 0.02, breathAmpY: 0.014, purrCenterV: 0.50 };
-      const zones = getZones(key);
+      const lm = sampleRigFrame(key, Number.isFinite(frameFloat) ? frameFloat : frame, meta);
+
       const flipSign = facing >= 0 ? 1 : -1;
       const isDragging = Boolean(engine.dragging);
       const isLedgeGrab = engine.state === 'ledge_grab' && Boolean(engine.ledgeGrab);
@@ -477,17 +680,29 @@
       const grabV = sb ? sb.grabV : 0.28;
       const purrOffset = sb && sb.purrAmp > 0.02 ? Math.sin(sb.purrPhase) * 0.72 * sb.purrAmp * engine.config.scale : 0;
 
-      // Secondary VFX springs (safely defaulted if absent)
-      const tailWave = sb && Number.isFinite(sb.tailAngle) ? sb.tailAngle : 0;
-      const tailTip = sb && Number.isFinite(sb.tailTipLag) ? sb.tailTipLag : 0;
-      const earL = sb && Number.isFinite(sb.earL) ? sb.earL : 0;
-      const earR = sb && Number.isFinite(sb.earR) ? sb.earR : 0;
-      const headYaw = sb && Number.isFinite(sb.headYaw) ? sb.headYaw : 0;
-      const headPitch = sb && Number.isFinite(sb.headPitch) ? sb.headPitch : 0;
+      // Secondary biomechanical channels (rich 14-DOF rig when active, safe fallback otherwise)
+      const tailSegs = rig ? rig.tailSegs : [sb ? sb.tailAngle || 0 : 0, sb ? sb.tailTipLag || 0 : 0, sb ? sb.tailTipLag || 0 : 0, sb ? sb.tailTipLag || 0 : 0];
+      const earLAng = rig ? rig.earLAngle : (sb ? (sb.earL || 0) * 0.35 : 0);
+      const earRAng = rig ? rig.earRAngle : (sb ? (sb.earR || 0) * 0.35 : 0);
+      const earFlatten = rig ? rig.earFlatten : 0;
+      const headRoll = rig ? rig.headRoll : 0;
+      const headYaw = rig ? rig.headParallaxX : (sb ? sb.headYaw || 0 : 0);
+      const headPitch = rig ? rig.headParallaxY : (sb ? sb.headPitch || 0 : 0);
+      const bellyX = rig ? rig.bellyX : 0;
+      const bellyY = rig ? rig.bellyY : 0;
+      const cheekJiggle = rig ? rig.cheekJiggle : 0;
+      const weightShift = rig ? rig.weightShift : 0;
+      const transDip = rig ? rig.transDip : 0;
+      const transLean = rig ? rig.transLean : 0;
+      const legAngles = rig ? rig.legAngles : null;
+      const whiskerWave = rig ? Math.sin(rig.whiskerPhase) * (engine.state === 'sniff' ? 0.012 : (engine.state === 'swat' ? 0.008 : 0.0025)) : 0;
       const ripples = sb && Array.isArray(sb.ripples) ? sb.ripples : [];
-      const bFactor = breathAmt * 44.0;
 
-      // Rotation pivot matching exact grab anchor or grounded feet
+      // Diaphragm-to-chest asymmetric breathing!
+      const bFactor = breathAmt * 44.0;
+      const chestFactor = rig ? bFactor * (0.65 + rig.chestBreath * 0.55) : bFactor;
+      const bellyBreathFactor = rig ? bFactor * (0.65 + rig.bellyBreath * 0.55) : bFactor;
+
       const pivotY = isDragging
         ? (-anchorY + grabV * drawH)
         : (isFalling ? -drawH * 0.46 : -drawH * 0.20);
@@ -495,13 +710,37 @@
       const sinR = Math.sin(rotAngle);
       const scaleXAll = turnScaleX * squashX;
       const scaleYAll = squashY;
-      const stretch = sb ? sb.stretch : 0;
-      const lagX = sb ? sb.lagX : 0;
+      const stretch = clamp((sb ? sb.stretch : 0) - transDip * 0.35, -0.32, 0.26);
+      const lagX = (sb ? sb.lagX : 0) + transLean * drawW * 0.085;
       const upperAngle = sb ? sb.upperAngle : 0;
       const lowerAngle = sb ? sb.lowerAngle : 0;
       const airSpread = sb ? sb.airSpread : 0;
 
-      // Pre-compute vertical edge integration for exact paw/grab anchoring
+      // Precompute FK cumulative tail chain rotated positions (in local px space!)
+      const tailPts = lm.tail || SIDE_ZONES.tail;
+      const tailLen = tailPts.length;
+      const tailRotPts = new Array(tailLen);
+      const tailCumAng = new Float32Array(Math.max(1, tailLen - 1));
+      if (tailLen >= 2) {
+        tailRotPts[0] = [tailPts[0][0] * drawW, tailPts[0][1] * drawH];
+        let cum = 0;
+        const segScale = lm.mode === 'side' ? 0.26 : (lm.mode === 'picked' ? 0.24 : 0.18);
+        for (let s = 0; s < tailLen - 1; s++) {
+          cum = clamp(cum + (tailSegs[s] || 0) * segScale, -0.68, 0.68);
+          tailCumAng[s] = cum;
+          const dxS = (tailPts[s + 1][0] - tailPts[s][0]) * drawW;
+          const dyS = (tailPts[s + 1][1] - tailPts[s][1]) * drawH;
+          const cs = Math.cos(cum);
+          const sn = Math.sin(cum);
+          tailRotPts[s + 1] = [
+            tailRotPts[s][0] + dxS * cs - dyS * sn,
+            tailRotPts[s][1] + dxS * sn + dyS * cs,
+          ];
+        }
+      }
+      const tailRad = lm.tailRadius || 0.11;
+
+      // Vertical edge integration keeping grounded paws (or grab anchor) rock-solid!
       const rowScaleY = new Float32Array(rows);
       for (let r = 0; r < rows; r++) {
         const v = r / GRID_Y;
@@ -515,7 +754,8 @@
         } else if (isLedgeGrab) {
           hm = v >= 0.22 ? (1.0 + stretch * (0.35 + 0.85 * ((v - 0.22) / 0.78))) : 1.0;
         } else {
-          hm = (1.0 + bFactor * prof.breathAmpY * bw) * (1.0 + stretch * (0.38 + 0.82 * bellyW));
+          const bf = v < 0.50 ? chestFactor : bellyBreathFactor;
+          hm = (1.0 + bf * prof.breathAmpY * bw) * (1.0 + stretch * (0.38 + 0.82 * bellyW));
           if (isFalling && airSpread > 0.01) hm *= (1.0 - airSpread * 0.045 * bellyW);
         }
         rowScaleY[r] = clamp(hm, 0.72, 1.28);
@@ -551,6 +791,13 @@
         }
       }
 
+      const head = lm.head || SIDE_ZONES.head;
+      const belly = lm.belly || SIDE_ZONES.belly;
+      const ears = lm.ears || [];
+      const legs = lm.legs || null;
+      const aspect = drawH / Math.max(1, drawW);
+      const legKeys = (legs && legAngles) ? ['FL', 'FR', 'HL', 'HR'] : null;
+
       for (let r = 0; r < rows; r++) {
         const v = r / GRID_Y;
         const bDist = (v - prof.breathCenterV) / prof.breathSpreadV;
@@ -566,7 +813,7 @@
         if (isDragging) {
           if (v >= grabV) {
             const u = (v - grabV) / Math.max(0.08, 1 - grabV);
-            rowDx = drawH * (u * Math.sin(upperAngle) * 0.22 + u * u * Math.sin(lowerAngle) * 0.22);
+            rowDx = drawH * (u * Math.sin(upperAngle) * 0.22 + u * u * Math.sin(lowerAngle) * 0.24);
             rowSx = (1.0 + breathAmt * breathW * 1.45) / Math.sqrt(Math.max(0.76, rowScaleY[r]));
           } else {
             const u = (grabV - v) / Math.max(0.08, grabV);
@@ -581,8 +828,9 @@
           }
         } else {
           const heightFromPaws = 1.0 - v;
-          rowDx = lagX * Math.pow(heightFromPaws, 1.45);
-          rowSx = (1.0 + bFactor * prof.breathAmpX * breathW) / Math.sqrt(Math.max(0.72, 1.0 + stretch * bellyW * 0.92));
+          const bf = v < 0.50 ? chestFactor : bellyBreathFactor;
+          rowDx = (lagX + weightShift * drawW) * Math.pow(heightFromPaws, 1.45);
+          rowSx = (1.0 + bf * prof.breathAmpX * breathW) / Math.sqrt(Math.max(0.72, 1.0 + stretch * bellyW * 0.92));
           if (isFalling && airSpread > 0.01) rowSx *= (1.0 + airSpread * 0.085 * bellyW);
           if (Math.abs(upperAngle) > 0.004 || Math.abs(lowerAngle) > 0.004) {
             rowDx += drawH * (Math.pow(heightFromPaws, 1.2) * Math.sin(upperAngle) * 0.24 - Math.pow(v, 1.4) * Math.sin(lowerAngle) * 0.14);
@@ -596,54 +844,160 @@
           const centerX = (u - 0.5) * drawW * rowSx;
           let lx = drawW * 0.5 + centerX + rowDx + purrOffset * purrW + wiggleX;
           let ly = baseY;
-          // 2.5D subtle volumetric spine depth (shoulders/head puff forward subtly!)
           let depth = Math.sin(u * Math.PI) * Math.sin(v * Math.PI) * 0.14;
 
-          // 1) Independent live Verlet/Spring Tail Wave!
-          if (zones.mode === 'side' && u < zones.tailBaseU + 0.03) {
-            const tU = clamp((zones.tailBaseU - u) / Math.max(0.05, zones.tailBaseU - zones.tailTipU), 0, 1);
-            // Exclude hind leg base region strictly!
-            const legGuard = 1.0 - smoothstep(0.68, 0.85, v) * smoothstep(0.16, 0.28, u);
-            const tw = tU * tU * legGuard;
-            ly += tw * (tailWave * drawH * 0.135 + tailTip * drawH * 0.095);
-            lx -= tw * Math.abs(tailWave) * drawW * 0.012;
-            depth += tw * tailWave * 0.22;
-          } else if (zones.mode === 'upright' || zones.mode === 'picked') {
-            const dTail = Math.hypot((u - zones.tailTipU) / 0.18, (v - zones.tailTipV) / 0.16);
-            if (dTail < 1.0) {
-              const tw = (1.0 - dTail) * (1.0 - dTail);
-              lx += tw * (tailWave * drawW * 0.09 + tailTip * drawW * 0.06);
-              if (zones.mode === 'upright') ly -= tw * Math.max(0, tailWave) * drawH * 0.03;
+          // 1) TRUE 4-SEGMENT HIERARCHICAL FK/VERLET TAIL SKINNING (smooth cross-segment blended!)
+          if (tailLen >= 2) {
+            const px = u * drawW;
+            const py = v * drawH;
+            const maxRadPx = tailRad * Math.min(drawW, drawH) * 1.48;
+            let bestDist = Infinity;
+            let accW = 0;
+            let accDx = 0;
+            let accDy = 0;
+            let accDepth = 0;
+            for (let s = 0; s < tailLen - 1; s++) {
+              const ax = tailPts[s][0] * drawW;
+              const ay = tailPts[s][1] * drawH;
+              const bx = tailPts[s + 1][0] * drawW;
+              const by = tailPts[s + 1][1] * drawH;
+              const sd = segDist(px, py, ax, ay, bx, by);
+              if (sd.dist < bestDist) bestDist = sd.dist;
+              if (sd.dist < maxRadPx) {
+                // Soft Gaussian weight across ALL nearby segments eliminates joint creases/pinches completely!
+                const wSeg = Math.exp(-Math.pow(sd.dist / Math.max(4, maxRadPx * 0.55), 2));
+                const segAng = tailCumAng[s];
+                const cs = Math.cos(segAng);
+                const sn = Math.sin(segAng);
+                const relX = px - sd.qx;
+                const relY = py - sd.qy;
+                const anchorXRot = lerp(tailRotPts[s][0], tailRotPts[s + 1][0], sd.t);
+                const anchorYRot = lerp(tailRotPts[s][1], tailRotPts[s + 1][1], sd.t);
+                const txS = anchorXRot + relX * cs - relY * sn;
+                const tyS = anchorYRot + relX * sn + relY * cs;
+                const along = (s + sd.t) / (tailLen - 1);
+                const rootFade = smoothstep(0.0, 0.28, along);
+                const wFinal = wSeg * rootFade;
+                accW += wFinal;
+                accDx += (txS - px) * wFinal;
+                accDy += (tyS - py) * wFinal;
+                accDepth += Math.sin(segAng) * 0.14 * wFinal;
+              }
+            }
+            if (accW > 0.002 && bestDist < maxRadPx) {
+              const radEnv = 1.0 - smoothstep(maxRadPx * 0.42, maxRadPx, bestDist);
+              const tLock = (lm.mode === 'side' || lm.mode === 'picked') ? 1.0 : (1.0 - smoothstep(0.88, 0.99, v));
+              const blendEnv = radEnv * tLock;
+              lx += (accDx / accW) * blendEnv;
+              ly += (accDy / accW) * blendEnv;
+              depth += (accDepth / accW) * blendEnv;
             }
           }
 
-          // 2) Independent 2.5D Head Look-At Micro-Tilt & Parallax Depth!
-          const dh = Math.hypot((u - zones.headU) / zones.headRadius, (v - zones.headV) / (zones.headRadius * 1.15));
-          if (dh < 1.0) {
-            const hw = (1.0 - dh * dh);
+          // 2) TRUE 4-SEPARATED-LIMB DANGLING & DIAGONAL PADDLING (picked / falling)!
+          if (legKeys) {
+            let bestLegW = 0;
+            let lDx = 0;
+            let lDy = 0;
+            let lDepth = 0;
+            for (let li = 0; li < legKeys.length; li++) {
+              const ln = legKeys[li];
+              const leg = legs[ln];
+              const ang = clamp(legAngles[ln] || 0, -0.22, 0.22);
+              if (!leg || Math.abs(ang) < 0.002) continue;
+              const hx = leg.hipU * drawW;
+              const hy = leg.hipV * drawH;
+              const pxL = leg.pawU * drawW;
+              const pyL = leg.pawV * drawH;
+              const sd = segDist(u * drawW, v * drawH, hx, hy, pxL, pyL);
+              const lRadPx = leg.r * Math.min(drawW, drawH) * 0.88;
+              if (sd.dist < lRadPx) {
+                // Smooth hip-anchored swing with soft winner weighting so neighboring legs never tear!
+                const rw = (1.0 - smoothstep(lRadPx * 0.28, lRadPx, sd.dist)) * smoothstep(0.0, 0.45, sd.t);
+                if (rw > bestLegW) {
+                  bestLegW = rw;
+                  const dxH = u * drawW - hx;
+                  const dyH = v * drawH - hy;
+                  const cs = Math.cos(ang);
+                  const sn = Math.sin(ang);
+                  lDx = ((dxH * cs - dyH * sn) - dxH) * rw;
+                  lDy = ((dxH * sn + dyH * cs) - dyH) * rw;
+                  lDepth = rw * Math.sin(ang) * 0.09;
+                }
+              }
+            }
+            if (bestLegW > 0.002) {
+              lx += lDx;
+              ly += lDy;
+              depth += lDepth;
+            }
+          }
+
+          // 3) TRUE HEAD-NECK BALL JOINT + GYRO STABILIZATION + 2.5D PARALLAX + CHEEK JIGGLE!
+          const duH = (u - head.u) / Math.max(0.10, head.ru);
+          const dvH = (v - head.v) / Math.max(0.10, head.rv);
+          const dh = Math.hypot(duH, dvH);
+          if (dh < 1.15) {
+            const hw = 1.0 - smoothstep(0.22, 1.15, dh);
             const hw2 = hw * hw * pawLock;
-            lx += hw2 * headYaw * drawW * 0.030;
-            ly += hw2 * headPitch * drawH * 0.026;
+            // Neck pivot rotation (vestibulo-ocular gyro stabilization during picked swings!)
+            if (Math.abs(headRoll) > 0.002) {
+              const nu = head.neckU * drawW;
+              const nv = head.neckV * drawH;
+              const dxN = u * drawW - nu;
+              const dyN = v * drawH - nv;
+              const cs = Math.cos(headRoll);
+              const sn = Math.sin(headRoll);
+              lx += ((dxN * cs - dyN * sn) - dxN) * hw2;
+              ly += ((dxN * sn + dyN * cs) - dyN) * hw2;
+            }
+            // Live2D-style 2.5D parallax (inner snout/eyes shift slightly more than cheek rim!)
+            const noseFactor = 1.0 + Math.max(0, 1.0 - dh * 1.1) * 0.24;
+            lx += hw2 * headYaw * drawW * 0.024 * noseFactor;
+            ly += hw2 * headPitch * drawH * 0.018 * noseFactor;
+            // Subtle cheek fluff jiggle + muzzle whisker tremor!
+            const cheekW = Math.exp(-Math.pow((dvH - 0.35) * 2.2, 2)) * hw2;
+            lx += cheekW * (cheekJiggle * 0.65 + whiskerWave) * drawW;
             depth += hw2 * (0.24 + Math.abs(headYaw) * 0.12);
           }
 
-          // 3) Independent Left & Right Ear Twitch Flicks!
-          for (let ei = 0; ei < zones.ears.length; ei++) {
-            const ear = zones.ears[ei];
-            const de = Math.hypot((u - ear.u) / ear.r, (v - ear.v) / (ear.r * 1.15));
-            if (de < 1.0) {
-              const ew = (1.0 - de) * (1.0 - de);
-              const flick = ear.side < 0 ? earL : earR;
-              lx += ew * flick * ear.side * drawW * 0.048;
-              ly += ew * Math.abs(flick) * drawH * 0.036;
+          // 4) TRUE ARTICULATED EAR-PINNA HINGE ROTATION + "AIRPLANE EARS"!
+          for (let ei = 0; ei < ears.length; ei++) {
+            const ear = ears[ei];
+            const de = Math.hypot((u - ear.tipU) / Math.max(0.06, ear.r * 1.10), (v - (ear.tipV + 0.04)) / Math.max(0.06, ear.r * 1.10));
+            if (de < 1.02 && v < ear.baseV + 0.03) {
+              const ew = (1.0 - smoothstep(0.12, 1.02, de)) * (1.0 - smoothstep(ear.baseV - 0.015, ear.baseV + 0.03, v));
+              const rawFlick = clamp(ear.side < 0 ? earLAng : earRAng, -0.32, 0.32);
+              const planeAng = ear.side * earFlatten * 0.24;
+              const totalAng = rawFlick + planeAng;
+              const bu = ear.baseU * drawW;
+              const bv = ear.baseV * drawH;
+              const dxE = u * drawW - bu;
+              const dyE = v * drawH - bv;
+              const cs = Math.cos(totalAng);
+              const sn = Math.sin(totalAng);
+              lx += ((dxE * cs - dyE * sn) - dxE) * ew;
+              ly += ((dxE * sn + dyE * cs) - dyE) * ew;
+              if (earFlatten > 0.05) ly += ew * earFlatten * drawH * 0.012;
             }
           }
 
-          // 4) Interactive Plush Fur/Skin Cursor Ripples (squish + rebound under mouse!)
+          // 5) CHUBBY BRITISH SHORTHAIR BELLY POUCH SOFT-TISSUE JIGGLE!
+          if (Math.abs(bellyX) > 0.001 || Math.abs(bellyY) > 0.001) {
+            const db = Math.hypot((u - belly.u) / Math.max(0.10, belly.r), (v - belly.v) / Math.max(0.10, belly.r * aspect));
+            if (db < 1.2) {
+              const bw = Math.exp(-db * db * 2.2) * pawLock;
+              lx += bw * bellyX * drawW * 0.85;
+              ly += bw * bellyY * drawH * 0.72;
+              depth += bw * 0.06;
+            }
+          }
+
+          // 6) PLUSH CURSOR FUR RIPPLES (squish + rebound directly under mouse!)
           for (let k = 0; k < ripples.length; k++) {
             const rp = ripples[k];
             if (rp.amp <= 0.002) continue;
-            const dr = Math.hypot((u - rp.u) * 1.0, (v - rp.v) * (drawH / Math.max(1, drawW)));
+            const dr = Math.hypot((u - rp.u), (v - rp.v) * aspect);
             if (dr < 0.24) {
               const rw = Math.exp(-dr * dr * 38.0) * rp.amp * pawLock;
               lx += rp.dx * rw;
@@ -668,37 +1022,69 @@
         }
       }
 
-      gl.useProgram(prog);
-      gl.enable(gl.BLEND);
-      gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-
+      // Upload dynamic live mesh buffers once (shared by silhouette shadow pass + main cat pass!)
       gl.bindVertexArray(vao);
       gl.bindBuffer(gl.ARRAY_BUFFER, posBuf);
       gl.bufferSubData(gl.ARRAY_BUFFER, 0, posData);
       gl.bindBuffer(gl.ARRAY_BUFFER, depthBuf);
       gl.bufferSubData(gl.ARRAY_BUFFER, 0, depthData);
 
-      const uSpan = 1.0 / Math.max(1, meta.frameCount);
+      const uSpanCur = 1.0 / Math.max(1, meta.frameCount);
+      const uSpanPrev = 1.0 / Math.max(1, prevMeta.frameCount);
+
+      // PASS 1: Real Projected Silhouette Cast Shadow beneath cat (uses live tail, swat paw, bow & air height!)
+      if (silProg && silUniforms && !isDragging && engine.state !== 'picked') {
+        const gY = Number.isFinite(shadowGroundY) ? shadowGroundY : posY;
+        const heightAbove = Math.max(0, gY - posY);
+        const shAlpha = 0.26 * Math.exp(-heightAbove * 0.0055);
+        if (shAlpha > 0.015) {
+          gl.useProgram(silProg);
+          gl.enable(gl.BLEND);
+          gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+          gl.activeTexture(gl.TEXTURE0);
+          gl.bindTexture(gl.TEXTURE_2D, texCur);
+          gl.uniform1i(silUniforms.texCur, 0);
+          gl.uniform4f(silUniforms.uvCur, frameB * uSpanCur, 0.0, uSpanCur, 1.0);
+          gl.uniform2f(silUniforms.viewport, viewW, viewH);
+          gl.uniform1f(silUniforms.groundY, gY - 1);
+          gl.uniform1f(silUniforms.skewX, flipSign * 0.16);
+          gl.uniform1f(silUniforms.flattenY, 0.15);
+          gl.uniform1f(silUniforms.alpha, shAlpha);
+          gl.drawElements(gl.TRIANGLES, indices.length, gl.UNSIGNED_SHORT, 0);
+        }
+      }
+
+      // PASS 2: Main 32x36 Articulated Photorealistic Cat Pass
+      gl.useProgram(prog);
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, texCur);
       gl.uniform1i(uniforms.texCur, 0);
-      gl.uniform4f(uniforms.uvCur, frame * uSpan, 0.0, uSpan, 1.0);
+      gl.uniform4f(uniforms.uvCur, frameB * uSpanCur, 0.0, uSpanCur, 1.0);
 
-      const prevTex = canCrossfade ? textures[crossfade.prevKey] : texCur;
-      const pSpan = crossfade.prevMeta ? (1.0 / Math.max(1, crossfade.prevMeta.frameCount)) : uSpan;
       gl.activeTexture(gl.TEXTURE1);
-      gl.bindTexture(gl.TEXTURE_2D, prevTex);
+      gl.bindTexture(gl.TEXTURE_2D, texPrev);
       gl.uniform1i(uniforms.texPrev, 1);
-      gl.uniform4f(uniforms.uvPrev, crossfade.prevFrame * pSpan, 0.0, pSpan, 1.0);
+      gl.uniform4f(uniforms.uvPrev, frameA * uSpanPrev, 0.0, uSpanPrev, 1.0);
 
       gl.uniform2f(uniforms.viewport, viewW, viewH);
       gl.uniform2f(uniforms.pivotPx, posX, posY);
       gl.uniform1f(uniforms.blend, blendT);
-      gl.uniform1f(uniforms.rimBoost, isFalling || engine.state === 'run' ? 0.9 : 0.35);
+      gl.uniform1f(uniforms.rimBoost, isFalling || engine.state === 'run' ? 0.9 : 0.38);
       gl.uniform1f(uniforms.purrGlow, sb ? sb.purrAmp : 0);
       gl.uniform2f(uniforms.lightDir, flipSign * 0.45, -0.88);
       gl.uniform1f(uniforms.dimpleFlash, clamp(bestRippleAmp * 3.0, 0, 1));
       gl.uniform2f(uniforms.dimpleUv, bestRippleU, bestRippleV);
+
+      // Feed verified open-eye iris bounds for subtle live wet-eye catchlight glints!
+      const eyes = lm.eyes || [];
+      gl.uniform1f(uniforms.eyeCount, eyes.length >= 2 ? 2.0 : (eyes.length === 1 ? 1.0 : 0.0));
+      if (eyes.length >= 1) gl.uniform4f(uniforms.eye0, eyes[0].u, eyes[0].v, eyes[0].ru, eyes[0].rv);
+      if (eyes.length >= 2) gl.uniform4f(uniforms.eye1, eyes[1].u, eyes[1].v, eyes[1].ru, eyes[1].rv);
+      gl.uniform2f(uniforms.glintOff, rig ? rig.eyeGlintX : 0.25, rig ? rig.eyeGlintY : -0.25);
+      gl.uniform1f(uniforms.glintAlpha, rig ? rig.eyeGlintAlpha : 0.0);
 
       gl.drawElements(gl.TRIANGLES, indices.length, gl.UNSIGNED_SHORT, 0);
       gl.bindVertexArray(null);
@@ -706,6 +1092,7 @@
     }
 
     return {
+      setRigData,
       uploadTexture,
       resize,
       clear,

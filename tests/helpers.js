@@ -29,6 +29,7 @@ function loadCatEngineContext({ randomValue = 0.5 } = {}) {
     'src/dialogues.js',
     'src/engine/physics.js',
     'src/engine/soft-body.js',
+    'src/engine/skeleton-rig.js',
     'src/engine/ui-awareness.js',
     'src/engine/particles.js',
     'src/engine/toys.js',

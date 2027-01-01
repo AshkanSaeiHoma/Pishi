@@ -57,6 +57,16 @@
     return;
   }
 
+  // Load auto-detected per-frame anatomical landmarks (tail chain, ear hinges, eyes, belly, legs)
+  if (webglMesh && webglMesh.setRigData) {
+    try {
+      const rigRes = await fetch('../assets/sprites/rig.json');
+      if (rigRes.ok) webglMesh.setRigData(await rigRes.json());
+    } catch (err) {
+      console.warn('Rig landmark file unavailable; using fallback zones:', err);
+    }
+  }
+
   const images = {};
   const hitMasks = {};
 
@@ -581,9 +591,11 @@
         key: info.key,
         meta,
         frame,
+        frameFloat: info.frameFloat,
         facing,
         posX,
         posY,
+        shadowGroundY: engine.y,
         anchorX,
         anchorY,
         extraLiftY,
@@ -634,7 +646,8 @@
     const rx = sw * sc * 0.56 * (0.78 + 0.22 * airFactor);
     const ry = Math.max(5, 8.8 * sc * airFactor);
     if (webglMesh) {
-      webglMesh.drawShadow(engine.x + engine.lungeX * 0.4, surfTop - 2, rx, ry, 0.36 * airFactor);
+      // Soft ambient contact AO directly beneath paws (layered with projected real-silhouette shadow!)
+      webglMesh.drawShadow(engine.x + engine.lungeX * 0.4, surfTop - 2, rx, ry, 0.24 * airFactor);
       return;
     }
     ctx.save();
@@ -1190,6 +1203,15 @@
     const sb = engine.softBody;
     const rippleActive = sb && Array.isArray(sb.ripples) && sb.ripples.length > 0;
     const crossfading = webglMesh && webglMesh.isAnimatingCrossfade();
+    const rig = sb && sb.rig ? sb.rig : null;
+    const rigActive = rig && (
+      Math.abs(rig.earLAngle) > 0.015 ||
+      Math.abs(rig.earRAngle) > 0.015 ||
+      Math.abs(rig.bellyX) > 0.003 ||
+      Math.abs(rig.bellyY) > 0.003 ||
+      Math.abs(rig.transDip) > 0.006 ||
+      Math.abs(rig.transLean) > 0.006
+    );
     const softSettled = !sb || (
       Math.abs(sb.lagX) <= 0.4 &&
       Math.abs(sb.stretch) <= 0.002 &&
@@ -1197,6 +1219,7 @@
       Math.abs(sb.lowerAngle) <= 0.004 &&
       Math.abs(sb.earL || 0) <= 0.01 &&
       Math.abs(sb.earR || 0) <= 0.01 &&
+      !rigActive &&
       !rippleActive &&
       !crossfading &&
       sb.purrAmp <= 0.02
