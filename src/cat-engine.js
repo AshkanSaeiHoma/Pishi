@@ -1394,9 +1394,11 @@ class CatEngine {
       const m = this.getAnimMeta('pet');
       const petF = (m.interpFactor > 1) ? m.interpFactor : 1;
       const baseN = m.baseFrameCount || 4;
-      const segF = this.animTime * 0.62;
+      const segF = this.animTime * 0.68;
       const si = Math.floor(segF) % petSeq.length;
-      const frac = segF - Math.floor(segF);
+      const rawFrac = segF - Math.floor(segF);
+      // Dwell lovingly on each crisp real photo pose, gliding swiftly past mid-transition frames!
+      const frac = rawFrac < 0.36 ? 0 : (rawFrac > 0.72 ? 1 : Math.pow((rawFrac - 0.36) / 0.36, 2) * (3 - 2 * ((rawFrac - 0.36) / 0.36)));
       if (petF > 1 && m.interpLoop) {
         let k0 = petSeq[si];
         let k1 = petSeq[(si + 1) % petSeq.length];
@@ -1406,10 +1408,10 @@ class CatEngine {
         const prevKey = Math.round(this.frameIndex / petF) % baseN;
         this._setFrameFloat(raw, 'pet');
         const nextKey = Math.round(this.frameIndex / petF) % baseN;
-        if (nextKey !== prevKey) this.squashVel = 0.48;
+        if (nextKey !== prevKey) this.squashVel = 0.42;
       } else {
         const f = petSeq[si];
-        if (f !== this.frameIndex) this.squashVel = 0.48;
+        if (f !== this.frameIndex) this.squashVel = 0.42;
         this._setFrame(f);
       }
       this.vx = 0;

@@ -214,13 +214,13 @@
       engine.mods.skeletonRig.stepRig(engine, safeDt);
     }
 
-    // Purr micro-tremor envelope
+    // Smooth cozy purr chest rhythm (3.6 Hz — avoids 24 Hz Nyquist frame-aliasing jitter at 60 FPS!)
     const bellyKf = engine.getKeyframeFloat ? engine.getKeyframeFloat('belly') : engine.frameIndex;
     const isPurring = engine.state === 'pet' || (engine.state === 'belly' && bellyKf >= 2.65);
     const targetPurr = isPurring ? 1.0 : 0.0;
-    sb.purrAmp += (targetPurr - sb.purrAmp) * Math.min(1, safeDt * 5.0);
+    sb.purrAmp += (targetPurr - sb.purrAmp) * Math.min(1, safeDt * 4.2);
     if (sb.purrAmp > 0.01) {
-      sb.purrPhase += safeDt * 24.0 * Math.PI * 2;
+      sb.purrPhase = (sb.purrPhase + safeDt * 3.6 * Math.PI * 2) % (Math.PI * 2);
     }
 
     if (engine.dragging) {

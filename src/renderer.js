@@ -14,7 +14,7 @@
   let lastSimDt = 0.016;
 
   const HIT_MASK_STEP = 4;
-  const REST_FRAME_MS = 45; // ~22 FPS (stays < 50ms simulation clamp for silky breathing)
+  const REST_FRAME_MS = 16; // Keep ~60 FPS even during calm resting for silky tail/ear/glint motion (0% when paused)
 
   let dpr = window.devicePixelRatio || 1;
   let viewW = window.innerWidth;
@@ -310,23 +310,28 @@
       const dxH = cursor.x - headScreenX;
       const dyH = cursor.y - headScreenY;
       const dH = Math.hypot(dxH, dyH);
-      const lookWeight = cursor.x > -9000 && dH < 520 ? (1.0 - dH / 520) : 0;
+      // Real cats close their eyes / lean into a hand petting their nose instead of crossing eyes at it!
+      const nearFaceFade = Math.max(0, Math.min(1, (dH - 70 * sc) / (60 * sc)));
+      const lookWeight = (cursor.x > -9000 && dH < 520 ? (1.0 - dH / 520) : 0) * nearFaceFade;
       const localFlip = engine.visualFacing >= 0 ? 1 : -1;
-      sb.targetHeadYaw = Math.max(-1, Math.min(1, (dxH / 180) * localFlip)) * lookWeight * 0.85;
-      sb.targetHeadPitch = Math.max(-1, Math.min(1, dyH / 180)) * lookWeight * 0.75;
+      sb.targetHeadYaw = Math.max(-1, Math.min(1, (dxH / 180) * localFlip)) * lookWeight * 0.72;
+      sb.targetHeadPitch = Math.max(-1, Math.min(1, dyH / 180)) * lookWeight * 0.62;
 
-      // Squishy plush fur push wave directly under cursor during hover/petting!
+      // Soft velvet brush highlight while hovering/petting (zero jerky pixel-pushing tremor on sit/pet!)
       if (overCat && lastDrawBox && lastDrawBox.w > 0 && lastDrawBox.h > 0) {
         const cSpeed = Math.hypot(cursorVelX, cursorVelY);
-        if (cSpeed > 24) {
+        if (cSpeed > 32) {
           const rawU = (cursor.x - lastDrawBox.x) / lastDrawBox.w;
           const u = (lastDrawBox.drawInfo && lastDrawBox.drawInfo.facing < 0) ? (1 - rawU) : rawU;
           const v = (cursor.y - lastDrawBox.y) / lastDrawBox.h;
-          const pushX = Math.max(-14, Math.min(14, (cursorVelX / Math.max(80, cSpeed)) * 9.5 * localFlip));
-          const pushY = Math.max(-10, Math.min(10, (cursorVelY / Math.max(80, cSpeed)) * 7.5));
-          sbMod.addFurRipple(sb, u, v, pushX, pushY, Math.min(1, cSpeed / 360));
-          if (cSpeed > 320 && Math.abs(sb.earL) < 0.08 && Math.abs(sb.earR) < 0.08) {
-            sbMod.triggerEarFlick(sb, rawU < 0.5 ? -1 : 1, 0.65);
+          const allowPush = !['sit', 'pet', 'idle', 'loaf', 'sleep_curled', 'belly', 'groom', 'yawn', 'swat'].includes(engine.state);
+          const pushX = allowPush ? Math.max(-3.5, Math.min(3.5, (cursorVelX / Math.max(80, cSpeed)) * 3.0 * localFlip)) : 0;
+          const pushY = allowPush ? Math.max(-2.5, Math.min(2.5, (cursorVelY / Math.max(80, cSpeed)) * 2.2)) : 0;
+          if (v > 0.36) {
+            sbMod.addFurRipple(sb, u, v, pushX, pushY, Math.min(0.45, cSpeed / 520));
+          }
+          if (!['pet', 'sit', 'groom', 'yawn'].includes(engine.state) && cSpeed > 380 && Math.abs(sb.earL) < 0.06 && Math.abs(sb.earR) < 0.06) {
+            sbMod.triggerEarFlick(sb, rawU < 0.5 ? -1 : 1, 0.38);
           }
           needsRedraw = true;
         }
@@ -623,7 +628,7 @@
       const grabV = engine.softBody ? engine.softBody.grabV : 0.28;
       const pivotY = engine.dragging
         ? (-anchorY + grabV * drawH)
-        : (engine.falling ? -drawH * 0.46 : -drawH * 0.20);
+        : (engine.falling ? -drawH * 0.46 : (engine.state === 'pet' ? 0 : -drawH * 0.20));
       ctx.translate(0, pivotY); ctx.rotate(rotAngle); ctx.translate(0, -pivotY);
     }
     ctx.scale(turnScaleX * sxSquash * hissPuff, sySquash * hissPuff);

@@ -167,15 +167,11 @@
 
   float eyeSpec(vec2 uv, vec4 eye) {
     vec2 r = max(vec2(0.004), eye.zw);
-    vec2 gPos = eye.xy + u_glint_off * r * 0.95;
-    float d = length((uv - gPos) / (r * 0.34));
-    float dotHi = exp(-d * d * 3.8);
-    // Subtle lower-opposite wet crescent bounce inside iris
-    vec2 bPos = eye.xy - u_glint_off * r * 0.65;
-    float db = length((uv - bPos) / (r * 0.42));
-    float bounce = exp(-db * db * 3.2) * 0.25;
-    float inIris = 1.0 - smoothstep(0.75, 1.05, length((uv - eye.xy) / r));
-    return (dotHi + bounce) * inIris;
+    vec2 gPos = eye.xy + u_glint_off * r * 0.45;
+    float d = length((uv - gPos) / (r * 0.22));
+    float dotHi = exp(-d * d * 4.5);
+    float inIris = 1.0 - smoothstep(0.55, 0.85, length((uv - eye.xy) / r));
+    return dotHi * inIris;
   }
 
   void main() {
@@ -210,13 +206,12 @@
 
     rgb = rgb * pawAO * depthShade + vec3(0.96, 0.94, 0.90) * (topSheen * 0.55 + edgeRim * 0.09);
 
-    // Live glossy wet-eye cornea catchlight glint (strictly inside verified amber irises!)
+    // Ultra-subtle wet-eye cornea glint strictly inside bright amber irises (never googly!)
     if (u_eye_count > 0.5 && u_glint_alpha > 0.01) {
       float spec = eyeSpec(v_uv, u_eye0);
       if (u_eye_count > 1.5) spec = max(spec, eyeSpec(v_uv, u_eye1));
-      // Modulate so glint only gleams on bright amber iris/cornea pixels, never fur!
-      float amberMask = smoothstep(0.06, 0.24, rgb.r - rgb.b);
-      rgb += vec3(1.0, 0.98, 0.92) * (spec * u_glint_alpha * amberMask * 0.62);
+      float amberMask = smoothstep(0.10, 0.28, rgb.r - rgb.b);
+      rgb += vec3(1.0, 0.97, 0.90) * (spec * u_glint_alpha * amberMask * 0.34);
     }
 
     if (u_dimple_flash > 0.01) {
@@ -678,24 +673,27 @@
       const isLedgeGrab = engine.state === 'ledge_grab' && Boolean(engine.ledgeGrab);
       const isFalling = Boolean(engine.falling);
       const grabV = sb ? sb.grabV : 0.28;
-      const purrOffset = sb && sb.purrAmp > 0.02 ? Math.sin(sb.purrPhase) * 0.72 * sb.purrAmp * engine.config.scale : 0;
+      // Soft symmetric breathing-like purr chest expand (ZERO horizontal shaking/buzzing!)
+      const purrExpand = (sb && sb.purrAmp > 0.02) ? (Math.sin(sb.purrPhase) * 0.0055 * sb.purrAmp) : 0;
 
-      // Secondary biomechanical channels (rich 14-DOF rig when active, safe fallback otherwise)
+      // Secondary biomechanical channels (strictly preserve crisp natural facial proportions!)
+      const isExpressiveFace = key === 'pet' || key === 'groom' || key === 'yawn' || key === 'swat' || key === 'belly';
+      const faceDamp = isExpressiveFace ? 0.15 : 1.0;
       const tailSegs = rig ? rig.tailSegs : [sb ? sb.tailAngle || 0 : 0, sb ? sb.tailTipLag || 0 : 0, sb ? sb.tailTipLag || 0 : 0, sb ? sb.tailTipLag || 0 : 0];
-      const earLAng = rig ? rig.earLAngle : (sb ? (sb.earL || 0) * 0.35 : 0);
-      const earRAng = rig ? rig.earRAngle : (sb ? (sb.earR || 0) * 0.35 : 0);
-      const earFlatten = rig ? rig.earFlatten : 0;
-      const headRoll = rig ? rig.headRoll : 0;
-      const headYaw = rig ? rig.headParallaxX : (sb ? sb.headYaw || 0 : 0);
-      const headPitch = rig ? rig.headParallaxY : (sb ? sb.headPitch || 0 : 0);
+      const earLAng = (key === 'pet' ? 0 : (rig ? rig.earLAngle : (sb ? (sb.earL || 0) * 0.30 : 0)));
+      const earRAng = (key === 'pet' ? 0 : (rig ? rig.earRAngle : (sb ? (sb.earR || 0) * 0.30 : 0)));
+      const earFlatten = key === 'pet' ? 0 : (rig ? rig.earFlatten : 0);
+      const headRoll = (isDragging || isFalling) ? (rig ? rig.headRoll : 0) : 0;
+      const headYaw = (rig ? rig.headParallaxX : (sb ? sb.headYaw || 0 : 0)) * faceDamp;
+      const headPitch = (rig ? rig.headParallaxY : (sb ? sb.headPitch || 0 : 0)) * faceDamp;
       const bellyX = rig ? rig.bellyX : 0;
       const bellyY = rig ? rig.bellyY : 0;
-      const cheekJiggle = rig ? rig.cheekJiggle : 0;
+      const cheekJiggle = isExpressiveFace ? 0 : (rig ? rig.cheekJiggle : 0);
       const weightShift = rig ? rig.weightShift : 0;
       const transDip = rig ? rig.transDip : 0;
       const transLean = rig ? rig.transLean : 0;
       const legAngles = rig ? rig.legAngles : null;
-      const whiskerWave = rig ? Math.sin(rig.whiskerPhase) * (engine.state === 'sniff' ? 0.012 : (engine.state === 'swat' ? 0.008 : 0.0025)) : 0;
+      const whiskerWave = (!isExpressiveFace && rig) ? Math.sin(rig.whiskerPhase) * (engine.state === 'sniff' ? 0.005 : 0.0012) : 0;
       const ripples = sb && Array.isArray(sb.ripples) ? sb.ripples : [];
 
       // Diaphragm-to-chest asymmetric breathing!
@@ -703,9 +701,10 @@
       const chestFactor = rig ? bFactor * (0.65 + rig.chestBreath * 0.55) : bFactor;
       const bellyBreathFactor = rig ? bFactor * (0.65 + rig.bellyBreath * 0.55) : bFactor;
 
+      // Pin grounded feet firmly during petting lean so paws NEVER slide or wobble on the taskbar!
       const pivotY = isDragging
         ? (-anchorY + grabV * drawH)
-        : (isFalling ? -drawH * 0.46 : -drawH * 0.20);
+        : (isFalling ? -drawH * 0.46 : (engine.state === 'pet' ? 0 : -drawH * 0.20));
       const cosR = Math.cos(rotAngle);
       const sinR = Math.sin(rotAngle);
       const scaleXAll = turnScaleX * squashX;
@@ -841,8 +840,8 @@
         for (let c = 0; c < cols; c++) {
           const u = c / GRID_X;
           const idx = r * cols + c;
-          const centerX = (u - 0.5) * drawW * rowSx;
-          let lx = drawW * 0.5 + centerX + rowDx + purrOffset * purrW + wiggleX;
+          const centerX = (u - 0.5) * drawW * rowSx * (1.0 + purrExpand * purrW);
+          let lx = drawW * 0.5 + centerX + rowDx + wiggleX;
           let ly = baseY;
           let depth = Math.sin(u * Math.PI) * Math.sin(v * Math.PI) * 0.14;
 
@@ -933,52 +932,53 @@
             }
           }
 
-          // 3) TRUE HEAD-NECK BALL JOINT + GYRO STABILIZATION + 2.5D PARALLAX + CHEEK JIGGLE!
+          // 3) RIGID HEAD-NECK TRANSLATION / TILT (flat plateau protects eyes, nose & mouth from ANY rubber warp!)
           const duH = (u - head.u) / Math.max(0.10, head.ru);
           const dvH = (v - head.v) / Math.max(0.10, head.rv);
           const dh = Math.hypot(duH, dvH);
-          if (dh < 1.15) {
-            const hw = 1.0 - smoothstep(0.22, 1.15, dh);
-            const hw2 = hw * hw * pawLock;
-            // Neck pivot rotation (vestibulo-ocular gyro stabilization during picked swings!)
+          // Smooth shield mask: 0 inside face disk, 1 on plush body fur -> prevents cursor ripples distorting eyes/nose!
+          const faceShield = smoothstep(0.75, 1.25, dh);
+          if (dh < 1.25) {
+            // Flat 1.0 plateau across the entire face (eyes, nose, muzzle, cheeks move rigidly together!)
+            const hw = (1.0 - smoothstep(0.78, 1.25, dh)) * pawLock;
             if (Math.abs(headRoll) > 0.002) {
               const nu = head.neckU * drawW;
               const nv = head.neckV * drawH;
               const dxN = u * drawW - nu;
               const dyN = v * drawH - nv;
-              const cs = Math.cos(headRoll);
-              const sn = Math.sin(headRoll);
-              lx += ((dxN * cs - dyN * sn) - dxN) * hw2;
-              ly += ((dxN * sn + dyN * cs) - dyN) * hw2;
+              const cs = Math.cos(headRoll * 0.72);
+              const sn = Math.sin(headRoll * 0.72);
+              lx += ((dxN * cs - dyN * sn) - dxN) * hw;
+              ly += ((dxN * sn + dyN * cs) - dyN) * hw;
             }
-            // Live2D-style 2.5D parallax (inner snout/eyes shift slightly more than cheek rim!)
-            const noseFactor = 1.0 + Math.max(0, 1.0 - dh * 1.1) * 0.24;
-            lx += hw2 * headYaw * drawW * 0.024 * noseFactor;
-            ly += hw2 * headPitch * drawH * 0.018 * noseFactor;
-            // Subtle cheek fluff jiggle + muzzle whisker tremor!
-            const cheekW = Math.exp(-Math.pow((dvH - 0.35) * 2.2, 2)) * hw2;
-            lx += cheekW * (cheekJiggle * 0.65 + whiskerWave) * drawW;
-            depth += hw2 * (0.24 + Math.abs(headYaw) * 0.12);
+            lx += hw * headYaw * drawW * 0.012;
+            ly += hw * headPitch * drawH * 0.008;
+            if (Math.abs(cheekJiggle) > 0.001 || Math.abs(whiskerWave) > 0.001) {
+              lx += hw * (cheekJiggle * 0.25 + whiskerWave) * drawW;
+            }
+            depth += hw * 0.16;
           }
 
-          // 4) TRUE ARTICULATED EAR-PINNA HINGE ROTATION + "AIRPLANE EARS"!
-          for (let ei = 0; ei < ears.length; ei++) {
-            const ear = ears[ei];
-            const de = Math.hypot((u - ear.tipU) / Math.max(0.06, ear.r * 1.10), (v - (ear.tipV + 0.04)) / Math.max(0.06, ear.r * 1.10));
-            if (de < 1.02 && v < ear.baseV + 0.03) {
-              const ew = (1.0 - smoothstep(0.12, 1.02, de)) * (1.0 - smoothstep(ear.baseV - 0.015, ear.baseV + 0.03, v));
-              const rawFlick = clamp(ear.side < 0 ? earLAng : earRAng, -0.32, 0.32);
-              const planeAng = ear.side * earFlatten * 0.24;
-              const totalAng = rawFlick + planeAng;
-              const bu = ear.baseU * drawW;
-              const bv = ear.baseV * drawH;
-              const dxE = u * drawW - bu;
-              const dyE = v * drawH - bv;
-              const cs = Math.cos(totalAng);
-              const sn = Math.sin(totalAng);
-              lx += ((dxE * cs - dyE * sn) - dxE) * ew;
-              ly += ((dxE * sn + dyE * cs) - dyE) * ew;
-              if (earFlatten > 0.05) ly += ew * earFlatten * drawH * 0.012;
+          // 4) GENTLE ARTICULATED EAR-PINNA HINGE ROTATION (suppressed on 'pet' to keep folded ears cute!)
+          if (key !== 'pet') {
+            for (let ei = 0; ei < ears.length; ei++) {
+              const ear = ears[ei];
+              const de = Math.hypot((u - ear.tipU) / Math.max(0.06, ear.r * 1.05), (v - (ear.tipV + 0.04)) / Math.max(0.06, ear.r * 1.05));
+              if (de < 1.0 && v < ear.baseV + 0.025) {
+                const ew = (1.0 - smoothstep(0.15, 1.0, de)) * (1.0 - smoothstep(ear.baseV - 0.015, ear.baseV + 0.025, v));
+                const rawFlick = clamp(ear.side < 0 ? earLAng : earRAng, -0.18, 0.18);
+                const planeAng = ear.side * clamp(earFlatten, -0.20, 0.90) * 0.17;
+                const totalAng = rawFlick + planeAng;
+                const bu = ear.baseU * drawW;
+                const bv = ear.baseV * drawH;
+                const dxE = u * drawW - bu;
+                const dyE = v * drawH - bv;
+                const cs = Math.cos(totalAng);
+                const sn = Math.sin(totalAng);
+                lx += ((dxE * cs - dyE * sn) - dxE) * ew;
+                ly += ((dxE * sn + dyE * cs) - dyE) * ew;
+                if (earFlatten > 0.05) ly += ew * earFlatten * drawH * 0.008;
+              }
             }
           }
 
@@ -986,23 +986,25 @@
           if (Math.abs(bellyX) > 0.001 || Math.abs(bellyY) > 0.001) {
             const db = Math.hypot((u - belly.u) / Math.max(0.10, belly.r), (v - belly.v) / Math.max(0.10, belly.r * aspect));
             if (db < 1.2) {
-              const bw = Math.exp(-db * db * 2.2) * pawLock;
+              const bw = Math.exp(-db * db * 2.2) * pawLock * faceShield;
               lx += bw * bellyX * drawW * 0.85;
               ly += bw * bellyY * drawH * 0.72;
               depth += bw * 0.06;
             }
           }
 
-          // 6) PLUSH CURSOR FUR RIPPLES (squish + rebound directly under mouse!)
-          for (let k = 0; k < ripples.length; k++) {
-            const rp = ripples[k];
-            if (rp.amp <= 0.002) continue;
-            const dr = Math.hypot((u - rp.u), (v - rp.v) * aspect);
-            if (dr < 0.24) {
-              const rw = Math.exp(-dr * dr * 38.0) * rp.amp * pawLock;
-              lx += rp.dx * rw;
-              ly += rp.dy * rw;
-              depth -= rw * 0.04;
+          // 6) PLUSH CURSOR FUR RIPPLES (only subtle push on non-resting dynamic fur; zero shaky jelly on sit/pet!)
+          if (faceShield > 0.02 && !isExpressiveFace && key !== 'sit' && key !== 'idle' && key !== 'loaf' && key !== 'sleep_curled') {
+            for (let k = 0; k < ripples.length; k++) {
+              const rp = ripples[k];
+              if (rp.amp <= 0.002) continue;
+              const dr = Math.hypot((u - rp.u), (v - rp.v) * aspect);
+              if (dr < 0.24) {
+                const rw = Math.exp(-dr * dr * 38.0) * rp.amp * pawLock * faceShield;
+                lx += rp.dx * rw * 0.35;
+                ly += rp.dy * rw * 0.35;
+                depth -= rw * 0.02;
+              }
             }
           }
 
@@ -1078,13 +1080,13 @@
       gl.uniform1f(uniforms.dimpleFlash, clamp(bestRippleAmp * 3.0, 0, 1));
       gl.uniform2f(uniforms.dimpleUv, bestRippleU, bestRippleV);
 
-      // Feed verified open-eye iris bounds for subtle live wet-eye catchlight glints!
-      const eyes = lm.eyes || [];
+      // Feed verified open-eye iris bounds for subtle cornea glint (off on expressive poses!)
+      const eyes = isExpressiveFace ? [] : (lm.eyes || []);
       gl.uniform1f(uniforms.eyeCount, eyes.length >= 2 ? 2.0 : (eyes.length === 1 ? 1.0 : 0.0));
       if (eyes.length >= 1) gl.uniform4f(uniforms.eye0, eyes[0].u, eyes[0].v, eyes[0].ru, eyes[0].rv);
       if (eyes.length >= 2) gl.uniform4f(uniforms.eye1, eyes[1].u, eyes[1].v, eyes[1].ru, eyes[1].rv);
       gl.uniform2f(uniforms.glintOff, rig ? rig.eyeGlintX : 0.25, rig ? rig.eyeGlintY : -0.25);
-      gl.uniform1f(uniforms.glintAlpha, rig ? rig.eyeGlintAlpha : 0.0);
+      gl.uniform1f(uniforms.glintAlpha, (rig && !isExpressiveFace) ? Math.min(0.28, rig.eyeGlintAlpha) : 0.0);
 
       gl.drawElements(gl.TRIANGLES, indices.length, gl.UNSIGNED_SHORT, 0);
       gl.bindVertexArray(null);

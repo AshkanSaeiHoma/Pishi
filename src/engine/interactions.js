@@ -89,8 +89,8 @@
       if (engine.state === 'pet') {
         engine.petSessionTime += dt;
         const relX = Math.max(-1, Math.min(1, (cx - engine.x) / (86 * sc)));
-        engine.petLeanAngle += (relX * 0.048 - engine.petLeanAngle) * Math.min(1, dt * 7);
-        engine.petLiftBias += ((relY > 0.68 ? 0.012 : 0) - engine.petLiftBias) * Math.min(1, dt * 5);
+        engine.petLeanAngle += (relX * 0.024 - engine.petLeanAngle) * Math.min(1, dt * 4.2);
+        engine.petLiftBias += ((relY > 0.68 ? 0.004 : 0) - engine.petLiftBias) * Math.min(1, dt * 4.0);
         if (isGentleStroke && !inBellyTrap) {
           engine.needs.mood = Math.min(100, engine.needs.mood + dt * 3.8);
           engine.needs.bond = Math.min(100, engine.needs.bond + dt * 0.65);

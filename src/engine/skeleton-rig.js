@@ -123,7 +123,7 @@
       rig.bellyVy += 1.3;
       rig.earFlattenVel += 2.6;
     } else if (nextState === 'pet') {
-      rig.transDipVel += 0.35;
+      // Smooth calm transition from sit -> pet without bouncy dip!
     }
   }
 
@@ -335,9 +335,9 @@
     }
 
     // 6) Grounded weight-shift sway & diaphragm-to-chest asymmetric breathing!
-    rig.weightPhase = (rig.weightPhase + safeDt * (isSleep ? 0.22 : 0.48)) % (Math.PI * 2);
-    const swayAmp = (engine.state === 'sit' || engine.state === 'idle' || engine.state === 'pet') ? 1.0 : 0.25;
-    rig.weightShift = Math.sin(rig.weightPhase) * 0.012 * swayAmp;
+    rig.weightPhase = (rig.weightPhase + safeDt * (isSleep ? 0.22 : 0.44)) % (Math.PI * 2);
+    const swayAmp = (engine.state === 'sit' || engine.state === 'idle' || engine.state === 'pet') ? 0.48 : 0.20;
+    rig.weightShift = Math.sin(rig.weightPhase) * 0.010 * swayAmp;
     rig.chestBreath = Math.sin((engine.breathPhase || 0) + 0.52) * 0.5 + 0.5;
     rig.bellyBreath = Math.sin((engine.breathPhase || 0)) * 0.5 + 0.5;
 
@@ -347,10 +347,10 @@
     rig.transLeanVel += (-120.0 * rig.transLean - 12.5 * rig.transLeanVel) * safeDt;
     rig.transLean = clamp(rig.transLean + rig.transLeanVel * safeDt, -0.24, 0.24);
 
-    // 8) Wet-eye cornea catchlight glint tracks cursor softly!
-    rig.eyeGlintX += ((0.24 + lookYaw * 0.26) - rig.eyeGlintX) * Math.min(1, safeDt * 8.0);
-    rig.eyeGlintY += ((-0.26 + lookPitch * 0.22) - rig.eyeGlintY) * Math.min(1, safeDt * 8.0);
-    rig.eyeGlintAlpha = isSleep ? 0.0 : (isPlay ? 0.62 : 0.44);
+    // 8) Subtle cornea catchlight glint tracks cursor softly (never bright/googly!)
+    rig.eyeGlintX += ((0.18 + lookYaw * 0.14) - rig.eyeGlintX) * Math.min(1, safeDt * 8.0);
+    rig.eyeGlintY += ((-0.22 + lookPitch * 0.12) - rig.eyeGlintY) * Math.min(1, safeDt * 8.0);
+    rig.eyeGlintAlpha = isSleep ? 0.0 : (isPlay ? 0.30 : 0.20);
 
     // 9) Subtle living whisker micro-tremor synced to sniff/purr/swat
     const wFreq = engine.state === 'sniff' ? 22.0 : (isSwat ? 28.0 : (sb.purrAmp > 0.05 ? 18.0 : 2.2));
